@@ -115,6 +115,8 @@ function SongView() {
       // sem armazenamento local: só não lembra
     }
   }
+  // vídeo que não toca (bloqueado, removido…): o aviso aparece também acima da barra compacta
+  const sourceWarning = original.state.status === 'on' ? original.state.warning : null
   /** tocar recolhe o painel de configurações (a tab fica livre); pausar não mexe */
   const playPause = () => {
     if (!playing) setExpanded(false)
@@ -599,6 +601,11 @@ function SongView() {
             </div>
           )}
 
+          {!expanded && sourceWarning && (
+            <button onClick={toggleExpanded} className="mb-2 w-full rounded-xl border border-led-amber/50 bg-wood-900/95 px-3 py-2 text-left text-sm text-led-amber">
+              {sourceWarning} <span className="underline">Abrir controles</span>
+            </button>
+          )}
           {/* barra compacta: sempre visível */}
           <div className="flex items-center gap-2 rounded-2xl border border-wood-700 bg-wood-900/95 backdrop-blur p-2 shadow-2xl">
             <Button onClick={playPause} disabled={!ready} className="min-w-44 shrink-0 whitespace-nowrap" aria-label={playing ? 'Pausar' : 'Tocar'}>

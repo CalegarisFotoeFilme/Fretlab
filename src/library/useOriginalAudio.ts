@@ -113,6 +113,8 @@ export function useOriginalAudio(
       const video = sync.videos[videoIndex]
       if (!video) throw new Error('Essa música não tem vídeo sincronizado no Songsterr.')
 
+      // trocar de fonte não volta a música para o início: guarda onde estava
+      const keepTick = api.tickPosition
       api.stop()
       teardown()
       api.settings.player.playerMode = at.PlayerMode.EnabledExternalMedia
@@ -134,6 +136,16 @@ export function useOriginalAudio(
       const guard = { until: 0 }
       const el = document.createElement('div')
       videoHost.current?.appendChild(el)
+      // depois de pronto, um erro do YouTube (vídeo bloqueado fora do YouTube, removido, sem
+      // permissão no país) não pode deixar a tab "tocando" em silêncio: pausa e avisa
+      let ready = false
+      const warn = (warning: string) => setState((s) => (s.status === 'on' ? { ...s, warning } : s))
+      const failed = (code: number) => {
+        api.pause()
+        warn(
+          `O YouTube não deixou tocar este vídeo aqui (${code === 100 ? 'vídeo removido ou privado' : code === 101 || code === 150 ? 'o dono bloqueou fora do YouTube ou no seu país' : `erro ${code}`}). Escolha outra gravação na lista acima ou volte ao Sintetizador.`,
+        )
+      }
       await new Promise<void>((resolve, reject) => {
         const player = new YT.Player(el, {
           videoId: video.videoId,
@@ -141,8 +153,11 @@ export function useOriginalAudio(
           height: '100%',
           playerVars: { playsinline: 1, rel: 0, modestbranding: 1, origin: location.origin },
           events: {
-            onReady: () => resolve(),
-            onError: () => reject(new Error('O YouTube não deixou tocar esse vídeo aqui. Tente outra versão.')),
+            onReady: () => {
+              ready = true
+              resolve()
+            },
+            onError: (e: { data: number }) => (ready ? failed(e.data) : reject(new Error('O YouTube não deixou tocar esse vídeo aqui. Tente outra versão.'))),
             // controles do próprio vídeo também mandam na tab
             onStateChange: (e: { data: number }) => {
               // logo depois de um seek feito pelo app, o "tocando" é do próprio seek: ignora
@@ -167,8 +182,20 @@ export function useOriginalAudio(
       let lastYt = -1
       let lastAt = 0
       let lastPos = -1
+      // a tab diz "tocando" mas o vídeo não anda: depois de alguns segundos, pausa e avisa (uma vez)
+      let stuckSince = 0
+      let stuckWarned = false
       timer.current = window.setInterval(() => {
-        if (safe(() => player.getPlayerState(), -1) !== YT.PlayerState.PLAYING) {
+        const ytState = safe(() => player.getPlayerState(), -1)
+        if (api.playerState === at.synth.PlayerState.Playing && ytState !== YT.PlayerState.PLAYING) {
+          stuckSince ||= performance.now()
+          if (!stuckWarned && performance.now() - stuckSince > 7000) {
+            stuckWarned = true
+            api.pause()
+            warn('O vídeo do YouTube não começou a tocar (bloqueado fora do YouTube, sem conexão ou indisponível no seu país). Escolha outra gravação na lista acima ou volte ao Sintetizador.')
+          }
+        } else stuckSince = 0
+        if (ytState !== YT.PlayerState.PLAYING) {
           lastYt = -1
           lastPos = -1
           return
@@ -187,6 +214,7 @@ export function useOriginalAudio(
         }
       }, 40)
       setState({ status: 'on', sync, video, warning })
+      if (keepTick > 0) api.tickPosition = keepTick
     } catch (e) {
       teardown()
       await disable(false)
@@ -197,6 +225,8 @@ export function useOriginalAudio(
   const disable = async (reset = true) => {
     const api = apiRef.current
     const at = window.alphaTab
+    // continua do mesmo ponto no sintetizador
+    const keepTick = api?.tickPosition ?? 0
     // para antes de destruir o vídeo: no modo mídia externa, parar a tab manda o vídeo pausar
     api?.stop()
     teardown()
@@ -207,6 +237,7 @@ export function useOriginalAudio(
       if (!api.settings.player.soundFont) await applySoundFont(api)
       await reloadMidi(api)
     }
+    if (api && keepTick > 0) api.tickPosition = keepTick
     if (reset) setState({ status: 'off' })
   }
 
