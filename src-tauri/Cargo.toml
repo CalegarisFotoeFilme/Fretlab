@@ -1,6 +1,6 @@
 [package]
 name = "fretlab"
-version = "1.3.0"
+version = "1.4.0"
 description = "FretLab: teoria musical no braço"
 authors = ["FretLab"]
 license = ""
