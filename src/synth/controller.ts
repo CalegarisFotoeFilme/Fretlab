@@ -4,7 +4,7 @@ import { liveQuery } from 'dexie'
 import { db } from '../progress/db'
 import { parseBank } from './dexed'
 import { OSC_PATCHES, SynthEngine, sfPatches, type Patch } from './engine'
-import { DEFAULT_BUTTONS, type PadDevice, type PadOptions, type SynthAction } from './input'
+import { DEFAULT_BUTTONS, PAD_BUTTONS, learnButton, type ButtonFn, type PadDevice, type PadOptions, type SynthAction } from './input'
 import { MidiLink, type MidiPort } from './midi'
 import { Recorder } from './recorder'
 import { MODES, useSynth } from './store'
@@ -31,6 +31,8 @@ export interface SynthView {
   pads: PadDevice[]
   /** esperando um botão para escolher o controle */
   detecting: boolean
+  /** modo Learn: ligado, função escolhida (esperando o botão) e o último aprendido */
+  learn: { on: boolean; target: ButtonFn | null; last: { fn: ButtonFn; button: string } | null }
   patches: Patch[]
   /** erro de um motor de som */
   error: string | null
@@ -68,7 +70,7 @@ export class SynthController {
     mod: (v) => this.wheels(this.view.bend, v),
     note: (on, note) => this.midiNote(on, note),
   })
-  view: SynthView = { pressed: [], active: null, dir: null, hold: false, sounding: [], chord: null, bend: 0, mod: 0, pads: [], detecting: false, patches: OSC_PATCHES, error: null, midi: { ok: false, inputs: [], outputs: [] }, recording: null }
+  view: SynthView = { pressed: [], active: null, dir: null, hold: false, sounding: [], chord: null, bend: 0, mod: 0, pads: [], detecting: false, learn: { on: false, target: null, last: null }, patches: OSC_PATCHES, error: null, midi: { ok: false, inputs: [], outputs: [] }, recording: null }
 
   constructor() {
     this.engine.onError = (error) => this.update({ error })
@@ -273,10 +275,26 @@ export class SynthController {
     selected: () => useSynth.getState().gamepad,
     buttons: () => useSynth.getState().buttons ?? DEFAULT_BUTTONS,
     detecting: () => this.view.detecting,
+    learning: () => this.view.learn.on,
+    onLearned: (code) => this.learned(code),
     onDetected: (key) => {
       useSynth.getState().set({ gamepad: key })
       this.update({ detecting: false })
     },
+  }
+  /** Liga/desliga o modo Learn (solta o que estiver soando). */
+  learnMode = (on: boolean) => {
+    if (on) this.silence()
+    this.update({ learn: { on, target: null, last: null } })
+  }
+  /** Escolhe a função que vai aprender o próximo botão do controle. */
+  learnTarget = (target: ButtonFn) => this.update({ learn: { ...this.view.learn, on: true, target } })
+  private learned(code: number) {
+    const { target } = this.view.learn
+    if (target === null) return
+    const s = useSynth.getState()
+    s.set({ buttons: learnButton(s.buttons ?? DEFAULT_BUTTONS, target, code) })
+    this.update({ learn: { on: true, target: null, last: { fn: target, button: PAD_BUTTONS[code] } } })
   }
   /** Liga a detecção: o próximo botão apertado em qualquer controle escolhe esse controle. */
   detect = (on = true) => this.update({ detecting: on })
@@ -296,7 +314,7 @@ export class SynthController {
     this.engine.allOff()
     this.midi.stop()
     if (this.recorder?.recording) this.recorder.stop()
-    this.update({ pressed: [], active: null, sounding: [], chord: null, hold: false, recording: null })
+    this.update({ pressed: [], active: null, sounding: [], chord: null, hold: false, recording: null, learn: { on: false, target: null, last: null } })
     this.disposeTimer = window.setTimeout(() => {
       this.dxSub?.unsubscribe()
       this.engine.dispose()

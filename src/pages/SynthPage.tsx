@@ -11,7 +11,7 @@ import { Kbd, useHotkeys } from '../components/useHotkeys'
 import { useInstrument, useNoteName, useSettings } from '../progress/settings'
 import { SynthController, leadOffset } from '../synth/controller'
 import { DEFAULT_SOUND, type SynthEngine } from '../synth/engine'
-import { ACTION_LABEL, attachSynthInput, buttonFor, DEFAULT_BUTTONS, PAD_BUTTONS, type ButtonFn } from '../synth/input'
+import { ACTION_LABEL, attachSynthInput, buttonsFor, DEFAULT_BUTTONS, type ButtonFn } from '../synth/input'
 import { MODE_DEFAULTS, MODES, applySnapshot, resetSynth, snapshotSynth, useSynth, type SynthMode } from '../synth/store'
 import { CHORD_SCALES, SYNTH_CHORDS, chordLabel, degreeLabel, familyOf, modifiedQuality, scaleChords, scaleNote, type ChordFamily, type Direction } from '../synth/theory'
 import { Customize, DexedBanks, Meter, Slider, ms_ } from '../synth/ui/parts'
@@ -86,16 +86,23 @@ export function SynthPage() {
       if (soundingPcs.has(pc)) markers.push({ string, fret, tone: pc === rootPc ? 'root' : 'neutral', label: noteName(pc, flats) })
     }
 
+  // modo Learn: tocar numa função escolhe o que o próximo botão do controle vai fazer
+  const learn = view.learn
+  const map = s.buttons ?? DEFAULT_BUTTONS
+  const fnName = (fn: ButtonFn) => (typeof fn === 'number' ? `Tecla ${fn + 1} (${keyLabel(fn).main})` : ACTION_LABEL[fn])
+  const act = (fn: ButtonFn, run: () => void) => () => (learn.on ? ctl.learnTarget(fn) : run())
+  const bound = (fn: ButtonFn) => buttonsFor(map, fn).join(' · ') || '—'
+
   const key = (i: number) => {
     const { main, sub } = keyLabel(i)
-    const on = view.active === i
+    const on = learn.on ? learn.target === i : view.active === i
     return (
       <button
         key={i}
-        onMouseDown={() => ctl.press(i)}
-        onMouseUp={() => ctl.release(i)}
-        onMouseLeave={() => view.pressed.includes(i) && ctl.release(i)}
-        className={`relative flex h-28 flex-col items-center justify-center rounded-2xl border px-2 select-none transition-[transform,background-color,box-shadow] duration-75 ${
+        onMouseDown={() => (learn.on ? ctl.learnTarget(i) : ctl.press(i))}
+        onMouseUp={() => !learn.on && ctl.release(i)}
+        onMouseLeave={() => !learn.on && view.pressed.includes(i) && ctl.release(i)}
+        className={`relative flex h-28 flex-col items-center justify-center rounded-2xl border px-2 select-none transition-[transform,background-color,box-shadow] duration-75 ${learn.on && !on ? 'outline-2 outline-dashed outline-offset-2 outline-enclosure/60 ' : ''}${
           on
             ? 'translate-y-[3px] border-enclosure bg-enclosure text-wood-950 shadow-[0_1px_0_var(--color-enclosure-deep)]'
             : 'border-pearl/60 bg-pearl text-wood-950 shadow-[0_4px_0_var(--color-pearl-faint),0_10px_18px_-10px_rgb(0_0_0/0.8)] hover:brightness-105'
@@ -103,7 +110,7 @@ export function SynthPage() {
       >
         <span className="font-display text-3xl font-black leading-none">{main}</span>
         <span className={`mt-1.5 font-mono text-xs ${on ? 'text-wood-900' : 'text-wood-700'}`}>{sub}</span>
-        <span className={`absolute right-2 top-2 font-mono text-[10px] ${on ? 'text-wood-900' : 'text-wood-600'}`}>{KEY_LABEL[i]} · {buttonFor(s.buttons ?? DEFAULT_BUTTONS, i) || '—'}</span>
+        <span className={`absolute right-2 top-2 font-mono text-[10px] ${on ? 'text-wood-900' : 'text-wood-600'}`}>{KEY_LABEL[i]} · {bound(i)}</span>
       </button>
     )
   }
@@ -119,7 +126,17 @@ export function SynthPage() {
             <span className="font-mono text-[11px] text-pearl-faint">{MODES.find((m) => m.value === s.mode)?.label}</span>
           </div>
           <div className="flex min-w-0 flex-1 flex-col justify-center">
-            <span className="truncate font-display text-4xl font-black leading-none text-led-amber" aria-live="polite">{display}</span>
+            {learn.on ? (
+              <span className="font-display text-xl font-black leading-tight text-led-amber" aria-live="polite">
+                {learn.target !== null
+                  ? `Aperte no controle o botão para: ${fnName(learn.target)}`
+                  : learn.last
+                    ? `✓ ${fnName(learn.last.fn)} → ${learn.last.button}. Toque em outra função ou saia do Learn.`
+                    : 'LEARN: toque na função que quer mudar (tecla, Modo, Sust., Drone, oitava…)'}
+              </span>
+            ) : (
+              <span className="truncate font-display text-4xl font-black leading-none text-led-amber" aria-live="polite">{display}</span>
+            )}
             <LevelMeter engine={ctl.engine} />
           </div>
           <div className="flex w-48 flex-col items-end justify-between text-right">
@@ -138,13 +155,13 @@ export function SynthPage() {
           <div className="flex flex-col items-center gap-4">
             <Joystick dir={view.dir} label={dirLabel} />
             <div className="grid w-full grid-cols-3 gap-2">
-              <Pill on={false} onClick={() => ctl.action('mode')} title="Trocar de modo (Tab, Start)">
+              <Pill on={learn.target === 'mode'} learn={learn.on} badge={bound('mode')} onClick={act('mode', () => ctl.action('mode'))} title="Trocar de modo (Tab)">
                 <Repeat className="size-3.5" aria-hidden /> Modo
               </Pill>
-              <Pill on={view.hold} onClick={() => ctl.action('sustain')} title="Sustentar (Shift, R3)">
+              <Pill on={learn.on ? learn.target === 'sustain' : view.hold} learn={learn.on} badge={bound('sustain')} onClick={act('sustain', () => ctl.action('sustain'))} title="Sustentar (Shift)">
                 <Lock className="size-3.5" aria-hidden /> Sust.
               </Pill>
-              <Pill on={s.drone} onClick={() => ctl.action('drone')} title="Drone: um toque segura, o segundo some num fade (L3)">
+              <Pill on={learn.on ? learn.target === 'drone' : s.drone} learn={learn.on} badge={bound('drone')} onClick={act('drone', () => ctl.action('drone'))} title="Drone: um toque segura, o segundo some num fade">
                 <Sparkles className="size-3.5" aria-hidden /> Drone
               </Pill>
             </div>
@@ -157,6 +174,23 @@ export function SynthPage() {
           </div>
         </div>
 
+        {/* Learn: funções que não têm botão no aparelho */}
+        {learn.on && (
+          <div className="mt-5 flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-enclosure/60 p-3">
+            <span className="text-xs font-bold text-wood-800">Outras funções:</span>
+            {(['keyDown', 'keyUp', 'octaveDown', 'octaveUp', 'timbre', 'mode', 'sustain', 'drone'] as const).map((fn) => (
+              <button
+                key={fn}
+                onClick={() => ctl.learnTarget(fn)}
+                className={`rounded-full px-3 py-1.5 text-xs font-bold ${learn.target === fn ? 'bg-enclosure text-wood-950' : 'bg-pearl text-wood-800 hover:brightness-105'}`}
+              >
+                {ACTION_LABEL[fn]} <span className="font-mono font-normal text-wood-600">· {bound(fn)}</span>
+              </button>
+            ))}
+            <button className="ml-auto text-xs font-semibold text-wood-800 underline" onClick={() => s.set({ buttons: DEFAULT_BUTTONS })}>Restaurar botões padrão</button>
+          </div>
+        )}
+
         {/* rodapé: modo, tom, escala, oitava, volume e ajustes */}
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <Segmented<SynthMode> label="Modo" value={s.mode} onChange={(mode) => s.set({ mode, scale: mode === 'chords' && !CHORD_SCALES.includes(s.scale) ? 'major' : s.scale })} options={MODES} />
@@ -167,14 +201,22 @@ export function SynthPage() {
             {(isChords ? CHORD_SCALES : (Object.keys(SCALES) as ScaleId[])).map((sc) => <option key={sc} value={sc}>{SCALES[sc].name}</option>)}
           </select>
           <span className="flex items-center gap-1 rounded-xl border border-wood-600/40 bg-pearl px-1">
-            <button className="h-10 w-8 font-bold" onClick={() => ctl.action('octaveDown')} aria-label="Oitava abaixo">−</button>
+            <button className={`h-10 w-8 rounded-lg font-bold ${learn.target === 'octaveDown' ? 'bg-enclosure' : ''}`} onClick={act('octaveDown', () => ctl.action('octaveDown'))} aria-label="Oitava abaixo" title={`Oitava − (${bound('octaveDown')})`}>−</button>
             <span className="w-14 text-center font-mono text-sm">8ª {s.octave > 0 ? `+${s.octave}` : s.octave}</span>
-            <button className="h-10 w-8 font-bold" onClick={() => ctl.action('octaveUp')} aria-label="Oitava acima">+</button>
+            <button className={`h-10 w-8 rounded-lg font-bold ${learn.target === 'octaveUp' ? 'bg-enclosure' : ''}`} onClick={act('octaveUp', () => ctl.action('octaveUp'))} aria-label="Oitava acima" title={`Oitava + (${bound('octaveUp')})`}>+</button>
           </span>
           <label className="ml-auto flex items-center gap-2 text-sm font-semibold">
             Volume
             <input type="range" min={0} max={1} step={0.01} value={ms.sound.volume} onDoubleClick={() => setVolume(0)} onChange={(e) => setVolume(Number(e.target.value))} className="w-40 accent-[var(--color-enclosure)]" aria-label="Volume" />
           </label>
+          <button
+            onClick={() => ctl.learnMode(!learn.on)}
+            className={`flex h-11 items-center gap-1.5 rounded-full border px-4 text-sm font-bold ${learn.on ? 'border-enclosure bg-enclosure text-wood-950' : 'border-wood-600/40 bg-pearl hover:brightness-105'}`}
+            title="Learn: toque numa função e aperte o botão do controle que vai fazê-la"
+            aria-pressed={learn.on}
+          >
+            <Gamepad2 className="size-4" aria-hidden /> {learn.on ? 'Sair do Learn' : 'Learn'}
+          </button>
           <RecordButton ctl={ctl} recording={view.recording} />
           <button onClick={() => setSheet('efeitos')} className="flex h-11 items-center gap-1.5 rounded-full border border-wood-600/40 bg-pearl px-4 text-sm font-semibold hover:brightness-105" title="Pedais de efeito">
             <SlidersHorizontal className="size-4" aria-hidden /> Efeitos
@@ -251,11 +293,18 @@ function Joystick({ dir, label }: { dir: Direction | null; label: (d: Direction)
   )
 }
 
-function Pill({ on, onClick, title, children }: { on: boolean; onClick: () => void; title: string; children: React.ReactNode }) {
+function Pill({ on, learn, badge, onClick, title, children }: { on: boolean; learn?: boolean; badge?: string; onClick: () => void; title: string; children: React.ReactNode }) {
   return (
-    <button onClick={onClick} title={title} className={`flex h-9 items-center justify-center gap-1 rounded-full text-xs font-bold shadow-[0_2px_0_rgb(0_0_0/0.25)] ${on ? 'bg-enclosure text-wood-950' : 'bg-pearl text-wood-800 hover:brightness-105'}`}>
-      {children}
-    </button>
+    <span className="flex flex-col items-center gap-0.5">
+      <button
+        onClick={onClick}
+        title={title}
+        className={`flex h-9 w-full items-center justify-center gap-1 rounded-full text-xs font-bold shadow-[0_2px_0_rgb(0_0_0/0.25)] ${on ? 'bg-enclosure text-wood-950' : 'bg-pearl text-wood-800 hover:brightness-105'} ${learn && !on ? 'outline-2 outline-dashed outline-offset-1 outline-enclosure/60' : ''}`}
+      >
+        {children}
+      </button>
+      {badge && <span className="font-mono text-[10px] text-wood-600">{badge}</span>}
+    </span>
   )
 }
 
@@ -375,7 +424,7 @@ function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; 
           <div className="grid gap-3 text-sm text-pearl-dim md:grid-cols-2">
             <div>
               <p className="eyebrow mb-2">Botões do controle</p>
-              <ButtonMapEditor />
+              <ButtonMapEditor ctl={ctl} />
               <p className="mt-3 text-xs text-pearl-faint">Analógico esquerdo: tipo do acorde (ou oitava / meio tom). Analógico direito: pitch bend (←/→) e modulation (↑).</p>
             </div>
             <div>
@@ -395,33 +444,33 @@ function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; 
   )
 }
 
-/** O que cada botão do controle faz (as 8 teclas, ações ou nada), com volta ao padrão. */
-function ButtonMapEditor() {
+/** Funções e os botões delas; "Learn" em cada uma: aperte o botão do controle que vai fazê-la. */
+function ButtonMapEditor({ ctl }: { ctl: SynthController }) {
   const s = useSynth()
+  const view = useSyncExternalStore(ctl.subscribe, ctl.getView)
   const map = s.buttons ?? DEFAULT_BUTTONS
   const chords = scaleChords(s.key, s.scale)
-  const keyName = (i: number) => (s.mode === 'chords' ? `Tecla ${i + 1} (${chords[i].roman})` : `Tecla ${i + 1} (grau ${degreeLabel(s.scale, i)})`)
-  const options: { value: string; label: string }[] = [
-    ...Array.from({ length: 8 }, (_, i) => ({ value: String(i), label: keyName(i) })),
-    ...(Object.keys(ACTION_LABEL) as (keyof typeof ACTION_LABEL)[]).map((a) => ({ value: a, label: ACTION_LABEL[a] })),
+  const fns: { fn: ButtonFn; label: string }[] = [
+    ...Array.from({ length: 8 }, (_, i) => ({ fn: i as ButtonFn, label: s.mode === 'chords' ? `Tecla ${i + 1} (${chords[i].roman})` : `Tecla ${i + 1} (grau ${degreeLabel(s.scale, i)})` })),
+    ...(['sustain', 'drone', 'mode', 'timbre', 'keyDown', 'keyUp', 'octaveDown', 'octaveUp'] as const).map((a) => ({ fn: a as ButtonFn, label: ACTION_LABEL[a] })),
   ]
+  const waiting = view.learn.on ? view.learn.target : null
   return (
     <div className="grid gap-1.5">
-      {PAD_BUTTONS.map((name, code) => (
-        <label key={code} className="grid grid-cols-[84px_minmax(0,1fr)] items-center gap-2">
-          <span className="font-mono text-pearl">{name}</span>
-          <select
-            value={String(map[code] ?? 'none')}
-            onChange={(e) => {
-              const v = e.target.value
-              s.set({ buttons: { ...map, [code]: /^\d$/.test(v) ? Number(v) : (v as ButtonFn) } })
-            }}
-            className="min-h-9 rounded-lg bg-wood-950 border border-wood-700 px-2 text-pearl"
-          >
-            {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-        </label>
-      ))}
+      <p className="mb-1 text-xs text-pearl-faint">Clique em Learn numa função e aperte o botão do controle que vai fazê-la. O botão sai da função antiga.</p>
+      {fns.map(({ fn, label }) => {
+        const on = waiting === fn
+        return (
+          <div key={String(fn)} className="grid grid-cols-[minmax(0,1fr)_88px_auto] items-center gap-2">
+            <span className="truncate text-pearl">{label}</span>
+            <span className="font-mono text-xs text-led-amber">{buttonsFor(map, fn).join(' · ') || '—'}</span>
+            <Button variant={on ? 'primary' : 'secondary'} className="min-h-8 px-3 py-1 text-xs" onClick={() => (on ? ctl.learnMode(false) : ctl.learnTarget(fn))}>
+              {on ? 'Aperte um botão…' : 'Learn'}
+            </Button>
+          </div>
+        )
+      })}
+      {view.learn.last && <p className="text-xs text-led-green">✓ {fns.find((f) => f.fn === view.learn.last!.fn)?.label} → {view.learn.last.button}</p>}
       <Button variant="ghost" className="mt-2 justify-self-start" onClick={() => s.set({ buttons: DEFAULT_BUTTONS })}>
         Restaurar padrão
       </Button>

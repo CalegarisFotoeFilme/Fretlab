@@ -56,6 +56,21 @@ export const ACTION_LABEL: Record<SynthAction | 'none', string> = {
   none: 'Nada',
 }
 
+/** Botões atribuídos a uma função (ex.: "L3"), em ordem. */
+export const buttonsFor = (map: ButtonMap, fn: ButtonFn) =>
+  Object.keys(map).map(Number).sort((a, b) => a - b).filter((c) => map[c] === fn).map((c) => PAD_BUTTONS[c])
+
+/**
+ * Aprender: o botão `code` passa a fazer `fn`. A função fica só com esse botão (o antigo dela
+ * fica livre) e o botão deixa de fazer o que fazia antes.
+ */
+export function learnButton(map: ButtonMap, fn: ButtonFn, code: number): ButtonMap {
+  const next: ButtonMap = {}
+  for (const [c, f] of Object.entries(map)) if (f !== fn) next[Number(c)] = f
+  next[code] = fn
+  return next
+}
+
 /** Botão que toca a tecla `index` no mapa (para mostrar na tecla). */
 export const buttonFor = (map: ButtonMap, index: number) => {
   const code = Object.keys(map).map(Number).find((c) => map[c] === index)
@@ -100,6 +115,9 @@ export interface PadOptions {
   buttons: () => ButtonMap
   /** modo "detectar": o próximo botão apertado em qualquer controle escolhe esse controle */
   detecting: () => boolean
+  /** modo "Learn": os botões não tocam; o próximo apertado é atribuído à função escolhida */
+  learning: () => boolean
+  onLearned: (code: number) => void
   onDetected: (key: string) => void
 }
 
@@ -182,6 +200,11 @@ export function attachSynthInput(h: SynthInputHandlers, opts: PadOptions) {
     const { down, up } = buttonChanges(p.prev, cur)
     p.prev = cur
     if (opts.detecting() && down.length) return opts.onDetected(key)
+    if (opts.learning()) {
+      const code = down.find((c) => c < PAD_BUTTONS.length)
+      if (code !== undefined) opts.onLearned(code)
+      return
+    }
     const sel = opts.selected()
     if (sel !== 'auto' && sel !== key) return
     const map = opts.buttons()

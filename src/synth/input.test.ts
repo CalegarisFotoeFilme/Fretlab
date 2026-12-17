@@ -46,3 +46,16 @@ describe('Synth Lab: MIDI', () => {
     expect(parseMidi([0xb0, 7, 127])).toBeNull()
   })
 })
+
+describe('Synth Lab: Learn', () => {
+  it('o botão aprendido passa a fazer a função; o antigo dela fica livre', async () => {
+    const { DEFAULT_BUTTONS, learnButton, buttonsFor } = await import('./input')
+    // L3 (10) era drone; aprender "drone" no botão A (0)
+    const m = learnButton(DEFAULT_BUTTONS, 'drone', 0)
+    expect(m[0]).toBe('drone')
+    expect(m[10]).toBeUndefined()
+    expect(buttonsFor(m, 'drone')).toEqual(['A'])
+    // a tecla 1 perdeu o botão A
+    expect(buttonsFor(m, 0)).toEqual([])
+  })
+})
