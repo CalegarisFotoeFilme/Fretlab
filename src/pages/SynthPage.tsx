@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { isDesktop, saveBytesDesktop } from '../library/desktop'
 import { db } from '../progress/db'
 import { midiSupported } from '../synth/midi'
-import { Pedalboard } from '../synth/ui/pedals'
+import { ModTargetSelect, Pedalboard } from '../synth/ui/pedals'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Fretboard, type Marker } from '../components/Fretboard'
 import { Button, Segmented } from '../components/ui'
@@ -33,6 +33,8 @@ export function SynthPage() {
   const [ctl] = useState(() => new SynthController())
   useEffect(() => {
     ctl.start()
+    // depuração no navegador de desenvolvimento
+    if (import.meta.env.DEV) (window as unknown as { __synth: SynthController }).__synth = ctl
     const off = attachSynthInput(ctl, ctl.padOptions)
     return () => {
       off()
@@ -253,8 +255,9 @@ export function SynthPage() {
             {view.detecting ? 'Aperte um botão no controle…' : 'Detectar pelo botão'}
           </Button>
           {!view.pads.length && <p className="text-xs text-pearl-faint">Nenhum controle encontrado. Conecte por USB ou Bluetooth e aperte um botão dele.</p>}
-          <Meter label="Pitch bend" value={(view.bend + 1) / 2} center />
+          {!isChords && <Meter label="Pitch bend" value={(view.bend + 1) / 2} center />}
           <Meter label="Modulation" value={view.mod} />
+          <ModTargetSelect compact />
           <button className="mt-1 text-left text-enclosure underline" onClick={() => setSheet('controle')}>Teclas e botões do controle</button>
         </div>
       </div>

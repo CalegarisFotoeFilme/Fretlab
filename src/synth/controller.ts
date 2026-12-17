@@ -5,6 +5,7 @@ import { db } from '../progress/db'
 import { parseBank } from './dexed'
 import { OSC_PATCHES, SynthEngine, sfPatches, type Patch } from './engine'
 import { DEFAULT_BUTTONS, PAD_BUTTONS, learnButton, type ButtonFn, type PadDevice, type PadOptions, type SynthAction } from './input'
+import { parseFxTarget } from './fx'
 import { MidiLink, type MidiPort } from './midi'
 import { Recorder } from './recorder'
 import { MODES, useSynth } from './store'
@@ -123,7 +124,18 @@ export class SynthController {
     }
     this.engine.setSound(ms.sound)
     this.engine.fx.apply(s.fx ?? [])
+    this.applyMod(this.view.mod)
+    // trocar para acordes desliga o bend que estiver aplicado
+    if (s.mode === 'chords' && this.view.bend) this.wheels(0, this.view.mod)
     this.applyMidi()
+  }
+
+  /** Modulation no alvo escolhido (vibrato, filtro ou botão de um pedal); os outros voltam ao normal. */
+  private applyMod(m: number) {
+    const t = useSynth.getState().modTarget ?? 'vibrato'
+    this.engine.setModulation(t === 'vibrato' ? m : 0)
+    this.engine.setCutoffMod(t === 'cutoff' ? m : 0)
+    this.engine.fx.setMod(parseFxTarget(t), m)
   }
 
   private applyMidi() {
@@ -240,8 +252,10 @@ export class SynthController {
   }
 
   wheels = (bend: number, mod: number) => {
+    // nos acordes não há pitch bend
+    if (useSynth.getState().mode === 'chords') bend = 0
     this.engine.setBend(bend)
-    this.engine.setModulation(mod)
+    this.applyMod(mod)
     if (bend !== this.view.bend) this.midi.sendBend(bend)
     if (mod !== this.view.mod) this.midi.sendMod(mod)
     this.update({ bend, mod })

@@ -20,10 +20,10 @@
 export interface NoteSource {
   noteOn(midi: number, velocity?: number): void
   noteOff(midi: number): void
-  /** -1..1 */
-  setBend(x: number): void
-  /** 0..1 */
-  setModulation(m: number): void
+  /** pitch bend em cents */
+  setBend(cents: number): void
+  /** vibrato: profundidade em cents e velocidade em Hz */
+  setVibrato(cents: number, rate: number): void
   /** saída de áudio (motores que só mandam MIDI para fora podem não ter) */
   readonly output?: AudioNode
   dispose(): void

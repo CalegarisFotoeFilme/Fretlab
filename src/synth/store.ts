@@ -3,7 +3,7 @@ import { persist } from 'zustand/middleware'
 import type { PitchClass, ScaleId } from '../theory/notes'
 import { DEFAULT_SOUND, type SoundParams } from './engine'
 import { DEFAULT_BUTTONS, type ButtonMap } from './input'
-import { newFx, type FxSlot } from './fx'
+import { newFx, type FxSlot, type ModTarget } from './fx'
 import { DEFAULT_JOYSTICK, type JoystickMap, type SynthChord } from './theory'
 
 export type SynthMode = 'chords' | 'lead' | 'bass'
@@ -50,6 +50,8 @@ interface SynthState {
   /** MIDI (Windows): entrada ("all", "none" ou porta) e saída ("none" ou porta) */
   midiIn: string
   midiOut: string
+  /** o que o modulation comanda */
+  modTarget: ModTarget
   set: (p: Partial<Omit<SynthState, 'set'>>) => void
 }
 
@@ -71,6 +73,7 @@ export const useSynth = create<SynthState>()(
       fx: [newFx('reverb')],
       midiIn: 'all',
       midiOut: 'none',
+      modTarget: 'vibrato',
       set: (p) => set(p),
     }),
     { name: 'fretlab-synth' },
@@ -78,7 +81,7 @@ export const useSynth = create<SynthState>()(
 )
 
 /** O que um setup guarda (a escolha do controle e o mapa de botões ficam de fora: são do aparelho). */
-export const SNAPSHOT_KEYS = ['mode', 'key', 'scale', 'octave', 'bassNote', 'sounds', 'keyChords', 'joystick', 'drone', 'droneFade', 'fx'] as const
+export const SNAPSHOT_KEYS = ['mode', 'key', 'scale', 'octave', 'bassNote', 'sounds', 'keyChords', 'joystick', 'drone', 'droneFade', 'fx', 'modTarget'] as const
 export type SynthSnapshot = Pick<SynthState, (typeof SNAPSHOT_KEYS)[number]>
 
 export function snapshotSynth(): SynthSnapshot {
@@ -96,6 +99,6 @@ export function applySnapshot(data: Partial<SynthSnapshot>) {
 export function resetSynth() {
   useSynth.getState().set({
     mode: 'chords', key: 0, scale: 'major', octave: 0, bassNote: true, sounds: MODE_DEFAULTS,
-    keyChords: Array(8).fill(null), joystick: DEFAULT_JOYSTICK, drone: false, droneFade: 2.5, fx: [newFx('reverb')],
+    keyChords: Array(8).fill(null), joystick: DEFAULT_JOYSTICK, drone: false, droneFade: 2.5, fx: [newFx('reverb')], modTarget: 'vibrato',
   })
 }

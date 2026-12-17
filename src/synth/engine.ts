@@ -129,12 +129,10 @@ export class SynthEngine {
     const t = this.ctx.currentTime
     this.out.gain.setTargetAtTime(this.sound.volume, t, 0.02)
     this.lfo.frequency.setTargetAtTime(this.sound.vibratoRate, t, 0.05)
-    this.dxFilter?.frequency.setTargetAtTime(this.sound.cutoff, t, 0.02)
+    this.dx?.setVibrato(this.vibDepth, this.sound.vibratoRate)
     this.dxFilter?.Q.setTargetAtTime(this.sound.resonance, t, 0.02)
-    for (const v of this.voices()) {
-      v.filter.frequency.setTargetAtTime(this.sound.cutoff, t, 0.02)
-      v.filter.Q.setTargetAtTime(this.sound.resonance, t, 0.02)
-    }
+    for (const v of this.voices()) v.filter.Q.setTargetAtTime(this.sound.resonance, t, 0.02)
+    this.applyCutoff()
   }
 
   /** Pitch bend (-1..1 = ±2 semitons) em todas as vozes. */
@@ -163,7 +161,7 @@ export class SynthEngine {
       (d) => {
         const f = this.ctx.createBiquadFilter()
         f.type = 'lowpass'
-        f.frequency.value = this.sound.cutoff
+        f.frequency.value = this.effCutoff()
         f.Q.value = this.sound.resonance
         d.output.connect(f).connect(this.out)
         this.dx = d
@@ -181,15 +179,34 @@ export class SynthEngine {
   }
 
   setBend(x: number) {
-    this.dx?.setBend(x)
     this.bend = x * BEND_CENTS
+    this.dx?.setBend(this.bend)
     for (const v of this.voices()) for (const d of v.detunes) d.setTargetAtTime(this.bend, this.ctx.currentTime, 0.01)
   }
 
   /** Modulation (0..1) = profundidade do vibrato. */
   setModulation(m: number) {
-    this.dx?.setModulation(m)
-    this.lfoDepth.gain.setTargetAtTime(m * MAX_VIBRATO_CENTS, this.ctx.currentTime, 0.03)
+    this.vibDepth = m * MAX_VIBRATO_CENTS
+    this.dx?.setVibrato(this.vibDepth, this.sound.vibratoRate)
+    this.lfoDepth.gain.setTargetAtTime(this.vibDepth, this.ctx.currentTime, 0.03)
+  }
+  private vibDepth = 0
+
+  /** Modulation no filtro: 0 = cutoff do ajuste, 1 = filtro todo aberto. */
+  setCutoffMod(m: number) {
+    this.cutoffMod = Math.max(0, Math.min(1, m))
+    this.applyCutoff()
+  }
+  private cutoffMod = 0
+  private effCutoff() {
+    const c = this.sound.cutoff
+    return c * (16000 / c) ** this.cutoffMod
+  }
+  private applyCutoff() {
+    const t = this.ctx.currentTime
+    const f = this.effCutoff()
+    this.dxFilter?.frequency.setTargetAtTime(f, t, 0.02)
+    for (const v of this.voices()) v.filter.frequency.setTargetAtTime(f, t, 0.02)
   }
 
   private voices() {
@@ -204,7 +221,7 @@ export class SynthEngine {
     const s = this.sound
     const filter = c.createBiquadFilter()
     filter.type = 'lowpass'
-    filter.frequency.value = s.cutoff
+    filter.frequency.value = this.effCutoff()
     filter.Q.value = s.resonance
     const amp = c.createGain()
     // envelope: ataque até o pico, queda até o sustain

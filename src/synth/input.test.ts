@@ -59,3 +59,16 @@ describe('Synth Lab: Learn', () => {
     expect(buttonsFor(m, 0)).toEqual([])
   })
 })
+
+describe('Synth Lab: modulation nos pedais', () => {
+  it('vai do valor do botão até o máximo', async () => {
+    const { modulated, FX_DEFS, parseFxTarget, fxTarget } = await import('./fx')
+    const mix = FX_DEFS.delay.params.find((p) => p.key === 'mix')!
+    expect(modulated(mix, 0.2, 0)).toBe(0.2)
+    expect(modulated(mix, 0.2, 1)).toBeCloseTo(1)
+    const tone = FX_DEFS.delay.params.find((p) => p.key === 'tone')!
+    expect(modulated(tone, 1000, 1)).toBeCloseTo(12000)
+    expect(parseFxTarget(fxTarget('delay-ab', 'mix'))).toEqual({ id: 'delay-ab', key: 'mix' })
+    expect(parseFxTarget('vibrato')).toBeNull()
+  })
+})

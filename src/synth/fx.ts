@@ -14,6 +14,8 @@ export interface FxParamDef {
   def: number
   /** escala logarítmica (tempos, frequências) */
   log?: boolean
+  /** não pode ser comandado pelo modulation (caro de recalcular) */
+  noMod?: boolean
   unit: 's' | 'ms' | '%' | 'Hz' | 'x'
 }
 
@@ -22,7 +24,7 @@ export const FX_DEFS: Record<FxType, { name: string; params: FxParamDef[] }> = {
     name: 'Reverb',
     params: [
       { key: 'mix', label: 'Mix', min: 0, max: 1, def: 0.3, unit: '%' },
-      { key: 'decay', label: 'Decaimento', min: 0.3, max: 12, def: 2.8, log: true, unit: 's' },
+      { key: 'decay', label: 'Decaimento', min: 0.3, max: 12, def: 2.8, log: true, unit: 's', noMod: true },
       { key: 'predelay', label: 'Pré-delay', min: 0, max: 0.25, def: 0.02, unit: 'ms' },
       { key: 'tone', label: 'Brilho', min: 800, max: 16000, def: 6000, log: true, unit: 'Hz' },
     ],
@@ -75,6 +77,22 @@ export interface FxSlot {
   type: FxType
   on: boolean
   params: Record<string, number>
+}
+
+/** O que o modulation (analógico direito ↑) comanda: vibrato, filtro ou um botão de um pedal. */
+export type ModTarget = 'vibrato' | 'cutoff' | `fx:${string}:${string}`
+
+/** Valor do parâmetro com o modulation: do valor do botão (m = 0) até o máximo (m = 1). */
+export function modulated(def: FxParamDef, base: number, m: number) {
+  if (m <= 0) return base
+  return def.log && base > 0 ? base * (def.max / base) ** m : base + (def.max - base) * m
+}
+
+export const fxTarget = (slotId: string, key: string): ModTarget => `fx:${slotId}:${key}`
+export function parseFxTarget(t: ModTarget) {
+  if (!t.startsWith('fx:')) return null
+  const [, id, key] = t.split(':')
+  return { id, key }
 }
 
 export const newFx = (type: FxType): FxSlot => ({
@@ -262,6 +280,27 @@ export class FxChain {
   readonly output: GainNode
   private units = new Map<string, { unit: FxUnit; type: FxType }>()
   private order = ''
+  private slots: FxSlot[] = []
+  private mod: { id: string; key: string; m: number } | null = null
+
+  private params(s: FxSlot) {
+    const p: Record<string, number> = { ...Object.fromEntries(FX_DEFS[s.type].params.map((d) => [d.key, d.def])), ...s.params }
+    if (this.mod && this.mod.id === s.id) {
+      const def = FX_DEFS[s.type].params.find((d) => d.key === this.mod!.key)
+      if (def && !def.noMod) p[def.key] = modulated(def, p[def.key], this.mod.m)
+    }
+    return p
+  }
+
+  /** Modulation num botão de um pedal (null = nenhum). Volta o anterior ao valor do botão. */
+  setMod(target: { id: string; key: string } | null, m: number) {
+    const prev = this.mod
+    this.mod = target ? { ...target, m } : null
+    for (const id of new Set([prev?.id, target?.id])) {
+      const s = this.slots.find((x) => x.id === id)
+      if (s) this.units.get(s.id)?.unit.set(this.params(s))
+    }
+  }
 
   constructor(private ctx: AudioContext) {
     this.input = ctx.createGain()
@@ -279,10 +318,10 @@ export class FxChain {
         this.units.delete(id)
       }
     }
+    this.slots = slots
     for (const s of slots) {
       if (!this.units.has(s.id)) this.units.set(s.id, { unit: makeUnit(this.ctx, s.type), type: s.type })
-      const params = { ...Object.fromEntries(FX_DEFS[s.type].params.map((p) => [p.key, p.def])), ...s.params }
-      this.units.get(s.id)!.unit.set(params)
+      this.units.get(s.id)!.unit.set(this.params(s))
     }
     // religa só se a ordem ou o liga/desliga mudou (evita estalos ao mexer nos botões)
     const active = slots.filter((s) => s.on)

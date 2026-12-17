@@ -14,6 +14,8 @@ let loading: Promise<void> | null = null
 function loadWorklet(ctx: AudioContext) {
   loading ??= (async () => {
     for (const f of ['scope-shim.js', 'dx7.wasm.js', 'dx7.js', 'wam-processor.js', 'dx7-awp.js']) await ctx.audioWorklet.addModule(url(f))
+    // pitch bend e vibrato por fora: o webdx7 ignora essas mensagens MIDI
+    await ctx.audioWorklet.addModule(new URL(`${import.meta.env.BASE_URL}worklets/pitch.js`, document.baseURI).href)
   })().catch((e) => {
     loading = null
     throw e
@@ -44,15 +46,17 @@ export function parseBank(data: Uint8Array): { name: string; voice: Uint8Array }
 export class DexedSource implements NoteSource {
   private constructor(
     private node: AudioWorkletNode,
+    private pitch: AudioWorkletNode,
     readonly output: GainNode,
   ) {}
 
   static async create(ctx: AudioContext) {
     await loadWorklet(ctx)
     const node = new AudioWorkletNode(ctx, 'DX7', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] })
+    const pitch = new AudioWorkletNode(ctx, 'fretlab-pitch', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] })
     const output = ctx.createGain()
-    node.connect(output)
-    return new DexedSource(node, output)
+    node.connect(pitch).connect(output)
+    return new DexedSource(node, pitch, output)
   }
 
   private midi(status: number, d1: number, d2: number) {
@@ -65,14 +69,13 @@ export class DexedSource implements NoteSource {
   noteOff(m: number) {
     this.midi(0x80, m, 0)
   }
-  /** -1..1 = toda a faixa de pitch bend da voz */
-  setBend(x: number) {
-    const v = Math.round((Math.max(-1, Math.min(1, x)) + 1) * 8191.5)
-    this.midi(0xe0, v & 0x7f, (v >> 7) & 0x7f)
+  /** Pitch bend em cents (feito pelo deslocador de altura, depois do DX7). */
+  setBend(cents: number) {
+    this.pitch.port.postMessage({ bend: cents })
   }
-  /** 0..1 = roda de modulação (o efeito depende da voz) */
-  setModulation(m: number) {
-    this.midi(0xb0, 1, Math.round(Math.max(0, Math.min(1, m)) * 127))
+  /** Vibrato: profundidade (cents) e velocidade (Hz). */
+  setVibrato(cents: number, rate: number) {
+    this.pitch.port.postMessage({ vib: cents, rate })
   }
   setVoice(voice: Uint8Array) {
     this.node.port.postMessage({ type: 'patch', data: voice })
@@ -80,6 +83,7 @@ export class DexedSource implements NoteSource {
 
   dispose() {
     this.node.disconnect()
+    this.pitch.disconnect()
     this.output.disconnect()
   }
 }
