@@ -34,6 +34,12 @@ export async function saveBackupDesktop(name: string, contents: string) {
   return invoke<string>('save_backup', { name, contents })
 }
 
+/** Salva bytes (ex.: WAV) em Downloads, sem passar por JSON. Devolve o caminho. */
+export async function saveBytesDesktop(name: string, bytes: Uint8Array) {
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<string>('save_bytes', bytes, { headers: { 'x-name': name } })
+}
+
 /** Lê uma música guardada na pasta "musicas" do app para Mac (pelo nome do arquivo). */
 export async function readSavedSong(name: string) {
   const { invoke } = await import('@tauri-apps/api/core')

@@ -64,6 +64,14 @@ export interface Dx7Bank {
   addedAt: number
 }
 
+/** Setup salvo do Synth Lab (tom, escala, modo, timbres, acordes, analógico e pedais). */
+export interface SynthSetup {
+  id?: number
+  name: string
+  data: import('../synth/store').SynthSnapshot
+  createdAt: number
+}
+
 export interface Asset {
   id: 'soundfont'
   name: string
@@ -80,6 +88,7 @@ export const db = new Dexie('fretlab') as Dexie & {
   facts: EntityTable<import('./facts').FactProgress, 'key'>
   playlists: EntityTable<Playlist, 'id'>
   dx7Banks: EntityTable<Dx7Bank, 'id'>
+  synthSetups: EntityTable<SynthSetup, 'id'>
 }
 
 db.version(1).stores({
@@ -97,3 +106,5 @@ db.version(4).stores({ facts: 'key, due' })
 db.version(5).stores({ playlists: '++id, name' })
 // v6: cartuchos DX7 (.syx) do motor Dexed do Synth Lab
 db.version(6).stores({ dx7Banks: '++id, name' })
+// v7: setups salvos do Synth Lab
+db.version(7).stores({ synthSetups: '++id, name' })

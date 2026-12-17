@@ -35,3 +35,14 @@ describe('Synth Lab: mapa de botões', () => {
     expect(DEFAULT_BUTTONS[11]).toBe('sustain')
   })
 })
+
+describe('Synth Lab: MIDI', () => {
+  it('decodifica nota, nota com velocidade 0, bend e modulação', async () => {
+    const { parseMidi } = await import('./midi')
+    expect(parseMidi([0x90, 60, 100])).toEqual({ kind: 'on', note: 60, vel: 100 })
+    expect(parseMidi([0x91, 60, 0])).toEqual({ kind: 'off', note: 60, vel: 0 })
+    expect(parseMidi([0xe0, 0, 64])).toEqual({ kind: 'bend', value: 0 })
+    expect(parseMidi([0xb0, 1, 127])).toEqual({ kind: 'mod', value: 1 })
+    expect(parseMidi([0xb0, 7, 127])).toBeNull()
+  })
+})

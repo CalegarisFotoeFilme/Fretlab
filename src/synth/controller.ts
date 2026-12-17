@@ -5,6 +5,8 @@ import { db } from '../progress/db'
 import { parseBank } from './dexed'
 import { OSC_PATCHES, SynthEngine, sfPatches, type Patch } from './engine'
 import { DEFAULT_BUTTONS, type PadDevice, type PadOptions, type SynthAction } from './input'
+import { MidiLink, type MidiPort } from './midi'
+import { Recorder } from './recorder'
 import { MODES, useSynth } from './store'
 import { modifiedQuality, scaleChords, scaleNote, voiceChord, type Direction, type SynthChord } from './theory'
 
@@ -32,6 +34,10 @@ export interface SynthView {
   patches: Patch[]
   /** erro de um motor de som */
   error: string | null
+  /** MIDI disponível (Web MIDI) e portas */
+  midi: { ok: boolean; inputs: MidiPort[]; outputs: MidiPort[] }
+  /** gravando: hora do início (performance.now) */
+  recording: number | null
 }
 
 /** Deslocamento da nota nos modos lead/bass pela direção do analógico: ↑/↓ oitava, ←/→ meio tom. */
@@ -50,7 +56,19 @@ export class SynthController {
   private sfList: Patch[] = []
   private dxList: Patch[] = []
   private disposeTimer = 0
-  view: SynthView = { pressed: [], active: null, dir: null, hold: false, sounding: [], chord: null, bend: 0, mod: 0, pads: [], detecting: false, patches: OSC_PATCHES, error: null }
+  private recorder: Recorder | null = null
+  /** notas tocadas direto pelo teclado MIDI (modos lead/bass) */
+  private midiNotes: number[] = []
+  readonly midi = new MidiLink({
+    ports: (inputs, outputs) => {
+      this.update({ midi: { ok: true, inputs, outputs } })
+      this.applyMidi()
+    },
+    bend: (v) => this.wheels(v, this.view.mod),
+    mod: (v) => this.wheels(this.view.bend, v),
+    note: (on, note) => this.midiNote(on, note),
+  })
+  view: SynthView = { pressed: [], active: null, dir: null, hold: false, sounding: [], chord: null, bend: 0, mod: 0, pads: [], detecting: false, patches: OSC_PATCHES, error: null, midi: { ok: false, inputs: [], outputs: [] }, recording: null }
 
   constructor() {
     this.engine.onError = (error) => this.update({ error })
@@ -78,6 +96,7 @@ export class SynthController {
   }
   getView = () => this.view
   private update(p: Partial<SynthView>) {
+    if (p.sounding) this.midi.sync(p.sounding)
     this.view = { ...this.view, ...p }
     this.listeners.forEach((l) => l())
   }
@@ -101,6 +120,57 @@ export class SynthController {
       this.update({ active: null, sounding: [], chord: null })
     }
     this.engine.setSound(ms.sound)
+    this.engine.fx.apply(s.fx ?? [])
+    this.applyMidi()
+  }
+
+  private applyMidi() {
+    const s = useSynth.getState()
+    this.midi.setInput(s.midiIn ?? 'all')
+    this.midi.setOutput(s.midiOut ?? 'none')
+  }
+
+  /**
+   * Nota de um teclado MIDI. Acordes: a nota escolhe o grau da escala (a tecla com essa
+   * fundamental); notas fora da escala são ignoradas. Lead/bass: toca a própria nota.
+   */
+  private midiNote(on: boolean, note: number) {
+    void audioCtx()
+    const s = useSynth.getState()
+    if (s.mode === 'chords') {
+      const index = scaleChords(s.key, s.scale).findIndex((c, i) => i < 7 && c.root === mod12(note))
+      if (index < 0) return
+      return on ? this.press(index) : this.release(index)
+    }
+    if (on) {
+      this.midiNotes = [...this.midiNotes.filter((n) => n !== note), note]
+      this.engine.noteOn(note)
+      for (const m of this.view.sounding) if (m !== note) this.engine.noteOff(m)
+      this.update({ active: null, sounding: [note], chord: null })
+    } else {
+      this.midiNotes = this.midiNotes.filter((n) => n !== note)
+      if (!this.view.sounding.includes(note) || this.view.hold || s.drone) return
+      // legato: volta para a nota ainda apertada
+      const back = this.midiNotes.at(-1)
+      if (back !== undefined) {
+        this.engine.noteOn(back)
+        this.engine.noteOff(note)
+        this.update({ sounding: [back] })
+      } else this.silence()
+    }
+  }
+
+  /** Liga/desliga a gravação da saída (depois dos efeitos) em WAV. */
+  async toggleRecording(): Promise<Uint8Array | null> {
+    if (this.recorder?.recording) {
+      const wav = this.recorder.stop()
+      this.update({ recording: null })
+      return wav
+    }
+    this.recorder ??= new Recorder(this.engine.ctx, this.engine.master)
+    await this.recorder.start()
+    this.update({ recording: this.recorder.startedAt })
+    return null
   }
 
   // ---------- o que tocar ----------
@@ -170,6 +240,8 @@ export class SynthController {
   wheels = (bend: number, mod: number) => {
     this.engine.setBend(bend)
     this.engine.setModulation(mod)
+    if (bend !== this.view.bend) this.midi.sendBend(bend)
+    if (mod !== this.view.mod) this.midi.sendMod(mod)
     this.update({ bend, mod })
   }
 
@@ -214,6 +286,7 @@ export class SynthController {
     clearTimeout(this.disposeTimer)
     this.unsub ??= useSynth.subscribe(() => this.applyConfig())
     this.applyConfig()
+    void this.midi.start().then((ok) => !ok && this.update({ midi: { ok: false, inputs: [], outputs: [] } }))
   }
 
   /** Solta tudo; se a página não voltar logo, desliga o motor de vez. */
@@ -221,7 +294,9 @@ export class SynthController {
     this.unsub?.()
     this.unsub = null
     this.engine.allOff()
-    this.update({ pressed: [], active: null, sounding: [], chord: null, hold: false })
+    this.midi.stop()
+    if (this.recorder?.recording) this.recorder.stop()
+    this.update({ pressed: [], active: null, sounding: [], chord: null, hold: false, recording: null })
     this.disposeTimer = window.setTimeout(() => {
       this.dxSub?.unsubscribe()
       this.engine.dispose()

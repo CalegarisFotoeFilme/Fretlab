@@ -188,7 +188,20 @@ fn read_download(path: String, downloads: State<Downloads>) -> Result<Vec<u8>, S
 /// Salva o backup na pasta Downloads e mostra no Finder (a janela principal não baixa arquivos).
 #[tauri::command]
 fn save_backup(app: AppHandle, name: String, contents: String) -> Result<String, String> {
-    let file = PathBuf::from(&name);
+    write_download(&app, &name, contents.as_bytes())
+}
+
+/// Salva bytes (ex.: gravação WAV do Synth Lab) em Downloads e mostra o arquivo. Os bytes vêm
+/// crus no corpo da chamada (sem JSON) e o nome no cabeçalho `x-name`.
+#[tauri::command]
+fn save_bytes(app: AppHandle, request: tauri::ipc::Request) -> Result<String, String> {
+    let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).ok_or("sem nome")?.to_string();
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("esperava bytes".into()) };
+    write_download(&app, &name, bytes)
+}
+
+fn write_download(app: &AppHandle, name: &str, contents: &[u8]) -> Result<String, String> {
+    let file = PathBuf::from(name);
     let name = file.file_name().ok_or("nome inválido")?;
     let path = app.path().download_dir().map_err(|e| e.to_string())?.join(name);
     std::fs::write(&path, contents).map_err(|e| e.to_string())?;
@@ -240,7 +253,7 @@ pub fn run() {
         .manage(Downloads::default())
         .manage(Pending::default())
         .manage(gamepad::Pads::default())
-        .invoke_handler(tauri::generate_handler![open_songsterr, read_download, save_backup, read_saved_song, songsterr_go, songsterr_eval, gamepad::gamepads])
+        .invoke_handler(tauri::generate_handler![open_songsterr, read_download, save_backup, save_bytes, read_saved_song, songsterr_go, songsterr_eval, gamepad::gamepads])
         .setup(|app| {
             // controles de videogame (Synth Lab): lidos pelo app, porque o WebKit não os repassa
             gamepad::spawn(app.handle().clone());

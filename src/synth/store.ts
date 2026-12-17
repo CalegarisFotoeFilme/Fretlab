@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware'
 import type { PitchClass, ScaleId } from '../theory/notes'
 import { DEFAULT_SOUND, type SoundParams } from './engine'
 import { DEFAULT_BUTTONS, type ButtonMap } from './input'
+import { newFx, type FxSlot } from './fx'
 import { DEFAULT_JOYSTICK, type JoystickMap, type SynthChord } from './theory'
 
 export type SynthMode = 'chords' | 'lead' | 'bass'
@@ -44,6 +45,11 @@ interface SynthState {
   gamepad: string
   /** o que cada botão do controle faz */
   buttons: ButtonMap
+  /** pedais de efeito, em ordem */
+  fx: FxSlot[]
+  /** MIDI (Windows): entrada ("all", "none" ou porta) e saída ("none" ou porta) */
+  midiIn: string
+  midiOut: string
   set: (p: Partial<Omit<SynthState, 'set'>>) => void
 }
 
@@ -62,8 +68,34 @@ export const useSynth = create<SynthState>()(
       droneFade: 2.5,
       gamepad: 'auto',
       buttons: DEFAULT_BUTTONS,
+      fx: [newFx('reverb')],
+      midiIn: 'all',
+      midiOut: 'none',
       set: (p) => set(p),
     }),
     { name: 'fretlab-synth' },
   ),
 )
+
+/** O que um setup guarda (a escolha do controle e o mapa de botões ficam de fora: são do aparelho). */
+export const SNAPSHOT_KEYS = ['mode', 'key', 'scale', 'octave', 'bassNote', 'sounds', 'keyChords', 'joystick', 'drone', 'droneFade', 'fx'] as const
+export type SynthSnapshot = Pick<SynthState, (typeof SNAPSHOT_KEYS)[number]>
+
+export function snapshotSynth(): SynthSnapshot {
+  const s = useSynth.getState()
+  return structuredClone(Object.fromEntries(SNAPSHOT_KEYS.map((k) => [k, s[k]]))) as SynthSnapshot
+}
+
+/** Aplica um setup (só os campos conhecidos; setups antigos sem algum campo mantêm o atual). */
+export function applySnapshot(data: Partial<SynthSnapshot>) {
+  const p = Object.fromEntries(SNAPSHOT_KEYS.filter((k) => data[k] !== undefined).map((k) => [k, structuredClone(data[k])]))
+  useSynth.getState().set(p)
+}
+
+/** Volta tudo (menos controle e botões) ao padrão de fábrica. */
+export function resetSynth() {
+  useSynth.getState().set({
+    mode: 'chords', key: 0, scale: 'major', octave: 0, bassNote: true, sounds: MODE_DEFAULTS,
+    keyChords: Array(8).fill(null), joystick: DEFAULT_JOYSTICK, drone: false, droneFade: 2.5, fx: [newFx('reverb')],
+  })
+}

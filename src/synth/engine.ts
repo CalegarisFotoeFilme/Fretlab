@@ -3,6 +3,7 @@ import { playbackRate, zonesFor, type SoundFont } from '../audio/sf2'
 import { loadVoices, sampleBuffer } from '../audio/sfVoice'
 import { midiToFreq } from '../theory/notes'
 import { DexedSource } from './dexed'
+import { FxChain } from './fx'
 import { GM_NAMES } from './gm'
 
 /*
@@ -79,6 +80,10 @@ export class SynthEngine {
   readonly out = this.ctx.createGain()
   /** medidor do visor (nível e espectro da saída) */
   readonly analyser = this.ctx.createAnalyser()
+  /** pedais de efeito, entre o instrumento e a saída */
+  readonly fx = new FxChain(this.ctx)
+  /** saída final (depois dos efeitos): alto-falantes, medidor e gravador */
+  readonly master = this.ctx.createGain()
   private lfo = this.ctx.createOscillator()
   private lfoDepth = this.ctx.createGain()
   private sf: SoundFont | null = null
@@ -102,10 +107,12 @@ export class SynthEngine {
 
   constructor() {
     this.out.gain.value = this.sound.volume
-    this.out.connect(this.ctx.destination)
+    this.out.connect(this.fx.input)
+    this.fx.output.connect(this.master)
+    this.master.connect(this.ctx.destination)
     this.analyser.fftSize = 256
     this.analyser.smoothingTimeConstant = 0.75
-    this.out.connect(this.analyser)
+    this.master.connect(this.analyser)
     this.lfo.frequency.value = this.sound.vibratoRate
     this.lfoDepth.gain.value = 0
     this.lfo.connect(this.lfoDepth)
@@ -456,6 +463,7 @@ export class SynthEngine {
     setTimeout(() => {
       this.lfo.stop()
       this.out.disconnect()
+      this.master.disconnect()
     }, 1500)
   }
 }

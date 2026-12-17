@@ -1,4 +1,9 @@
-import { Gamepad2, Lock, Repeat, Settings2, Sparkles, X } from 'lucide-react'
+import { Bookmark, Circle, Gamepad2, Lock, Repeat, Settings2, SlidersHorizontal, Sparkles, Square, Trash2, X } from 'lucide-react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { isDesktop, saveBytesDesktop } from '../library/desktop'
+import { db } from '../progress/db'
+import { midiSupported } from '../synth/midi'
+import { Pedalboard } from '../synth/ui/pedals'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Fretboard, type Marker } from '../components/Fretboard'
 import { Button, Segmented } from '../components/ui'
@@ -7,7 +12,7 @@ import { useInstrument, useNoteName, useSettings } from '../progress/settings'
 import { SynthController, leadOffset } from '../synth/controller'
 import { DEFAULT_SOUND, type SynthEngine } from '../synth/engine'
 import { ACTION_LABEL, attachSynthInput, buttonFor, DEFAULT_BUTTONS, PAD_BUTTONS, type ButtonFn } from '../synth/input'
-import { MODE_DEFAULTS, MODES, useSynth, type SynthMode } from '../synth/store'
+import { MODE_DEFAULTS, MODES, applySnapshot, resetSynth, snapshotSynth, useSynth, type SynthMode } from '../synth/store'
 import { CHORD_SCALES, SYNTH_CHORDS, chordLabel, degreeLabel, familyOf, modifiedQuality, scaleChords, scaleNote, type ChordFamily, type Direction } from '../synth/theory'
 import { Customize, DexedBanks, Meter, Slider, ms_ } from '../synth/ui/parts'
 import { pcAt } from '../theory/instrument'
@@ -17,7 +22,7 @@ const KEY_LABEL = ['1', '2', '3', '4', '5', '6', '7', '8']
 /** posição do botão do joystick para cada direção (x, y em -1..1) */
 const DIR_XY: Record<Direction, [number, number]> = { up: [0, -1], upright: [0.7, -0.7], right: [1, 0], downright: [0.7, 0.7], down: [0, 1], downleft: [-0.7, 0.7], left: [-1, 0], upleft: [-0.7, -0.7] }
 
-type Sheet = 'som' | 'acordes' | 'dexed' | 'controle' | null
+type Sheet = 'som' | 'efeitos' | 'setups' | 'acordes' | 'dexed' | 'controle' | null
 
 /**
  * Synth Lab: um "aparelho" com visor, joystick e 8 teclas (acordes do campo harmônico, synth lead e
@@ -121,6 +126,7 @@ export function SynthPage() {
             <span className="max-w-full truncate font-mono text-xs text-pearl">{patch?.name ?? '—'}</span>
             <span className="font-mono text-[11px] text-pearl-faint">
               {noteName(s.key, flats)} · 8ª {s.octave > 0 ? `+${s.octave}` : s.octave}
+              {view.recording !== null && <span className="text-led-red"> · ● REC</span>}
               {view.hold && ' · SUST'}
               {s.drone && ' · DRONE'}
             </span>
@@ -169,6 +175,13 @@ export function SynthPage() {
             Volume
             <input type="range" min={0} max={1} step={0.01} value={ms.sound.volume} onDoubleClick={() => setVolume(0)} onChange={(e) => setVolume(Number(e.target.value))} className="w-40 accent-[var(--color-enclosure)]" aria-label="Volume" />
           </label>
+          <RecordButton ctl={ctl} recording={view.recording} />
+          <button onClick={() => setSheet('efeitos')} className="flex h-11 items-center gap-1.5 rounded-full border border-wood-600/40 bg-pearl px-4 text-sm font-semibold hover:brightness-105" title="Pedais de efeito">
+            <SlidersHorizontal className="size-4" aria-hidden /> Efeitos
+          </button>
+          <button onClick={() => setSheet('setups')} className="flex h-11 items-center gap-1.5 rounded-full border border-wood-600/40 bg-pearl px-4 text-sm font-semibold hover:brightness-105" title="Setups salvos">
+            <Bookmark className="size-4" aria-hidden /> Setups
+          </button>
           <button onClick={() => setSheet('som')} className="grid size-11 place-items-center rounded-full border border-wood-600/40 bg-pearl hover:brightness-105" aria-label="Ajustes do som" title="Ajustes">
             <Settings2 className="size-5" aria-hidden />
           </button>
@@ -288,6 +301,8 @@ function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; 
   const setSound = (p: Partial<typeof ms.sound>) => s.set({ sounds: { ...s.sounds, [s.mode]: { ...ms, sound: { ...ms.sound, ...p } } } })
   const tabs: { id: Exclude<Sheet, null>; label: string }[] = [
     { id: 'som', label: 'Som' },
+    { id: 'efeitos', label: 'Efeitos' },
+    { id: 'setups', label: 'Setups' },
     { id: 'acordes', label: 'Acordes e analógico' },
     { id: 'dexed', label: 'Dexed (DX7)' },
     { id: 'controle', label: 'Controle e teclado' },
@@ -352,6 +367,8 @@ function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; 
             <p className="text-xs text-pearl-faint md:col-span-2">Ataque e soltura no mínimo deixam o som seco, para frases rápidas. Duplo clique num controle volta ao padrão.</p>
           </div>
         )}
+        {sheet === 'efeitos' && <Pedalboard />}
+        {sheet === 'setups' && <Setups />}
         {sheet === 'acordes' && <Customize />}
         {sheet === 'dexed' && <DexedBanks />}
         {sheet === 'controle' && (
@@ -362,7 +379,8 @@ function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; 
               <p className="mt-3 text-xs text-pearl-faint">Analógico esquerdo: tipo do acorde (ou oitava / meio tom). Analógico direito: pitch bend (←/→) e modulation (↑).</p>
             </div>
             <div>
-              <p className="eyebrow mb-2">Teclado</p>
+              <MidiPanel ctl={ctl} />
+              <p className="eyebrow mb-2 mt-5">Teclado</p>
               <ul className="grid gap-1">
                 <li><Kbd>1</Kbd>–<Kbd>8</Kbd> ou A S D F G H J K: as 8 teclas</li>
                 <li>Setas: analógico (duas juntas = diagonal)</li>
@@ -407,6 +425,127 @@ function ButtonMapEditor() {
       <Button variant="ghost" className="mt-2 justify-self-start" onClick={() => s.set({ buttons: DEFAULT_BUTTONS })}>
         Restaurar padrão
       </Button>
+    </div>
+  )
+}
+
+const two = (n: number) => String(n).padStart(2, '0')
+
+/** Gravar a saída (com efeitos) em WAV; ao parar, salva em Downloads (app) ou baixa (navegador). */
+function RecordButton({ ctl, recording }: { ctl: SynthController; recording: number | null }) {
+  const [now, setNow] = useState(0)
+  const [msg, setMsg] = useState<string | null>(null)
+  useEffect(() => {
+    if (recording === null) return
+    const t = setInterval(() => setNow(performance.now()), 250)
+    return () => clearInterval(t)
+  }, [recording])
+  const secs = recording === null ? 0 : Math.max(0, Math.floor((now - recording) / 1000))
+  const toggle = async () => {
+    try {
+      const wav = await ctl.toggleRecording()
+      if (!wav) return setMsg(null)
+      const d = new Date()
+      const name = `synth-lab-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.wav`
+      if (isDesktop()) {
+        await saveBytesDesktop(name, wav)
+        setMsg(`Salvo em Downloads: ${name}`)
+      } else {
+        const a = document.createElement('a')
+        a.href = URL.createObjectURL(new Blob([wav.slice().buffer], { type: 'audio/wav' }))
+        a.download = name
+        a.click()
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+        setMsg(`Baixado: ${name}`)
+      }
+    } catch (e) {
+      setMsg(`Não foi possível gravar: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  return (
+    <span className="flex items-center gap-2">
+      <button
+        onClick={() => void toggle()}
+        className={`flex h-11 items-center gap-1.5 rounded-full border px-4 text-sm font-semibold ${recording !== null ? 'border-led-red bg-led-red text-wood-950' : 'border-wood-600/40 bg-pearl hover:brightness-105'}`}
+        title={recording !== null ? 'Parar e salvar o WAV' : 'Gravar a saída em WAV'}
+      >
+        {recording !== null ? <Square className="size-4" aria-hidden /> : <Circle className="size-4 fill-led-red text-led-red" aria-hidden />}
+        {recording !== null ? `${Math.floor(secs / 60)}:${two(secs % 60)}` : 'Gravar'}
+      </button>
+      {msg && <span className="max-w-56 truncate text-xs text-wood-800" title={msg}>{msg}</span>}
+    </span>
+  )
+}
+
+/** Setups: salvar o estado atual com um nome, aplicar, substituir e apagar. */
+function Setups() {
+  const setups = useLiveQuery(() => db.synthSetups.orderBy('name').toArray())
+  const [name, setName] = useState('')
+  const save = async () => {
+    const n = name.trim()
+    if (!n) return
+    const same = await db.synthSetups.where('name').equals(n).first()
+    if (same) await db.synthSetups.update(same.id!, { data: snapshotSynth() })
+    else await db.synthSetups.add({ name: n, data: snapshotSynth(), createdAt: Date.now() })
+    setName('')
+  }
+  return (
+    <div className="grid gap-4 text-sm">
+      <p className="text-pearl-dim">Um setup guarda tom, escala, modo, oitava, os timbres e o som de cada modo, os acordes das teclas, o analógico e os pedais. A escolha do controle e o mapa de botões ficam de fora. Setups entram no backup dos estudos.</p>
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void save() }}>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome do setup (ex.: Lo-fi em Ré)" className="min-h-11 flex-1 rounded-xl border border-wood-700 bg-wood-950 px-3 text-pearl" aria-label="Nome do setup" />
+        <Button type="submit" disabled={!name.trim()}>Salvar o atual</Button>
+      </form>
+      <ul className="grid gap-2">
+        {setups?.map((st) => (
+          <li key={st.id} className="flex items-center gap-2 rounded-xl border border-wood-700 bg-wood-950/50 px-3 py-2">
+            <span className="flex-1 truncate font-semibold text-pearl">{st.name}</span>
+            <Button variant="secondary" onClick={() => applySnapshot(st.data)}>Usar</Button>
+            <Button variant="ghost" onClick={() => void db.synthSetups.update(st.id!, { data: snapshotSynth() })} title="Substituir pelo estado atual">Atualizar</Button>
+            <button className="grid size-9 place-items-center rounded-lg text-pearl-faint hover:text-led-red" onClick={() => confirm(`Apagar o setup "${st.name}"?`) && void db.synthSetups.delete(st.id!)} aria-label={`Apagar ${st.name}`}>
+              <Trash2 className="size-4" aria-hidden />
+            </button>
+          </li>
+        ))}
+        {setups?.length === 0 && <li className="text-pearl-faint">Nenhum setup salvo ainda.</li>}
+      </ul>
+      <Button variant="ghost" className="justify-self-start" onClick={() => confirm('Voltar tom, timbres, acordes e pedais ao padrão de fábrica?') && resetSynth()}>
+        Restaurar padrão de fábrica
+      </Button>
+    </div>
+  )
+}
+
+/** MIDI (Windows): teclado MIDI na entrada; saída para um VST (via loopMIDI) ou outro aparelho. */
+function MidiPanel({ ctl }: { ctl: SynthController }) {
+  const s = useSynth()
+  const view = useSyncExternalStore(ctl.subscribe, ctl.getView)
+  const sel = 'min-h-9 w-full rounded-lg border border-wood-700 bg-wood-950 px-2 text-pearl'
+  return (
+    <div className="grid gap-2">
+      <p className="eyebrow">MIDI</p>
+      {!midiSupported() || !view.midi.ok ? (
+        <p className="text-xs text-pearl-faint">MIDI funciona no app do Windows (e no Chrome). No app do Mac o motor web não tem MIDI.</p>
+      ) : (
+        <>
+          <label className="grid gap-1">
+            Entrada (teclado MIDI)
+            <select className={sel} value={s.midiIn} onChange={(e) => s.set({ midiIn: e.target.value })}>
+              <option value="all">Todas as entradas</option>
+              <option value="none">Nenhuma</option>
+              {view.midi.inputs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1">
+            Saída (VST, DAW, outro synth)
+            <select className={sel} value={s.midiOut} onChange={(e) => s.set({ midiOut: e.target.value })}>
+              <option value="none">Nenhuma</option>
+              {view.midi.outputs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>
+          <p className="text-xs text-pearl-faint">Acordes: cada nota da escala no teclado MIDI toca o acorde daquele grau. Lead e bass: toca a nota. Para controlar um VST, crie uma porta no loopMIDI e escolha-a na saída e no seu DAW.</p>
+        </>
+      )}
     </div>
   )
 }

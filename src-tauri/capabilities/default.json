@@ -22,6 +22,7 @@
     "allow-songsterr-go",
     "allow-songsterr-eval",
     "allow-gamepads",
+    "allow-save-bytes",
     "log:default",
     "updater:default",
     "process:allow-restart"

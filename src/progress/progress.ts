@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type LessonProgress, type Song } from './db'
+import { db, type LessonProgress, type Song, type SynthSetup } from './db'
 import { useSettings } from './settings'
 import { dayKey, levelFromXp, starsFor, streak, xpFor } from './scoring'
 
@@ -80,6 +80,13 @@ export function useProgress(): ProgressSummary | undefined {
   })
 }
 
+const bytesToBase64 = (b: Uint8Array) => {
+  let s = ''
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000))
+  return btoa(s)
+}
+const base64ToBytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+
 const toBase64 = async (blob: Blob) => {
   const bytes = new Uint8Array(await blob.arrayBuffer())
   let bin = ''
@@ -97,8 +104,13 @@ type SongBackup = Omit<Song, 'id' | 'file'> & { file?: string }
 
 /** Backup dos estudos: lições, dias, treino. */
 export async function exportProgress() {
-  const [lessons, days, drills, facts] = await Promise.all([db.lessons.toArray(), db.days.toArray(), db.drills.toArray(), db.facts.toArray()])
-  return JSON.stringify({ app: 'fretlab', kind: 'progress', version: 3, exportedAt: new Date().toISOString(), lessons, days, drills, facts })
+  const [lessons, days, drills, facts, setups, banks] = await Promise.all([
+    db.lessons.toArray(), db.days.toArray(), db.drills.toArray(), db.facts.toArray(), db.synthSetups.toArray(), db.dx7Banks.toArray(),
+  ])
+  // Synth Lab: setups e cartuchos DX7 (bytes em base64)
+  const synthSetups = setups.map(({ name, data, createdAt }) => ({ name, data, createdAt }))
+  const dx7Banks = banks.map(({ name, data, addedAt }) => ({ name, addedAt, data: bytesToBase64(data) }))
+  return JSON.stringify({ app: 'fretlab', kind: 'progress', version: 4, exportedAt: new Date().toISOString(), lessons, days, drills, facts, synthSetups, dx7Banks })
 }
 
 /** Backup da biblioteca: músicas com arquivo, sincronia do YouTube e volumes. */
@@ -133,6 +145,21 @@ export async function importBackup(json: string) {
       if (Array.isArray(data.facts)) await db.facts.bulkPut(data.facts)
     })
     done.push('progresso dos estudos')
+  }
+  // Synth Lab: setups e cartuchos de mesmo nome são substituídos pelos do backup
+  if (Array.isArray(data.synthSetups)) {
+    for (const st of data.synthSetups as { name: string; data: SynthSetup['data']; createdAt: number }[]) {
+      const same = await db.synthSetups.where('name').equals(st.name).first()
+      if (same) await db.synthSetups.update(same.id!, { data: st.data })
+      else await db.synthSetups.add(st)
+    }
+    if (data.synthSetups.length) done.push(`${data.synthSetups.length} ${data.synthSetups.length === 1 ? 'setup' : 'setups'} do Synth Lab`)
+  }
+  if (Array.isArray(data.dx7Banks)) {
+    for (const b of data.dx7Banks as { name: string; data: string; addedAt: number }[]) {
+      if (await db.dx7Banks.where('name').equals(b.name).first()) continue
+      await db.dx7Banks.add({ name: b.name, addedAt: b.addedAt, data: base64ToBytes(b.data) })
+    }
   }
   // biblioteca: não duplica música que já existe aqui (mesmo nome de arquivo e tamanho)
   if (Array.isArray(data.songs)) {
