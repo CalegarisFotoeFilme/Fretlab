@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { PitchClass, ScaleId } from '../theory/notes'
 import { DEFAULT_SOUND, type SoundParams } from './engine'
+import { DEFAULT_BUTTONS, type ButtonMap } from './input'
 import { DEFAULT_JOYSTICK, type JoystickMap, type SynthChord } from './theory'
 
 export type SynthMode = 'chords' | 'lead' | 'bass'
@@ -41,6 +42,8 @@ interface SynthState {
   droneFade: number
   /** controle escolhido ("auto" = qualquer um que estiver conectado) */
   gamepad: string
+  /** o que cada botão do controle faz */
+  buttons: ButtonMap
   set: (p: Partial<Omit<SynthState, 'set'>>) => void
 }
 
@@ -58,6 +61,7 @@ export const useSynth = create<SynthState>()(
       drone: false,
       droneFade: 2.5,
       gamepad: 'auto',
+      buttons: DEFAULT_BUTTONS,
       set: (p) => set(p),
     }),
     { name: 'fretlab-synth' },

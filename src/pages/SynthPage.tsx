@@ -6,7 +6,7 @@ import { Kbd, useHotkeys } from '../components/useHotkeys'
 import { useInstrument, useNoteName, useSettings } from '../progress/settings'
 import { SynthController, leadOffset } from '../synth/controller'
 import { DEFAULT_SOUND, type SynthEngine } from '../synth/engine'
-import { attachSynthInput, BUTTON_LABEL } from '../synth/input'
+import { ACTION_LABEL, attachSynthInput, buttonFor, DEFAULT_BUTTONS, PAD_BUTTONS, type ButtonFn } from '../synth/input'
 import { MODE_DEFAULTS, MODES, useSynth, type SynthMode } from '../synth/store'
 import { CHORD_SCALES, SYNTH_CHORDS, chordLabel, degreeLabel, familyOf, modifiedQuality, scaleChords, scaleNote, type ChordFamily, type Direction } from '../synth/theory'
 import { Customize, DexedBanks, Meter, Slider, ms_ } from '../synth/ui/parts'
@@ -98,7 +98,7 @@ export function SynthPage() {
       >
         <span className="font-display text-3xl font-black leading-none">{main}</span>
         <span className={`mt-1.5 font-mono text-xs ${on ? 'text-wood-900' : 'text-wood-700'}`}>{sub}</span>
-        <span className={`absolute right-2 top-2 font-mono text-[10px] ${on ? 'text-wood-900' : 'text-wood-600'}`}>{KEY_LABEL[i]} · {BUTTON_LABEL[i]}</span>
+        <span className={`absolute right-2 top-2 font-mono text-[10px] ${on ? 'text-wood-900' : 'text-wood-600'}`}>{KEY_LABEL[i]} · {buttonFor(s.buttons ?? DEFAULT_BUTTONS, i) || '—'}</span>
       </button>
     )
   }
@@ -138,7 +138,7 @@ export function SynthPage() {
               <Pill on={view.hold} onClick={() => ctl.action('sustain')} title="Sustentar (Shift, R3)">
                 <Lock className="size-3.5" aria-hidden /> Sust.
               </Pill>
-              <Pill on={s.drone} onClick={() => s.set({ drone: !s.drone })} title="Drone: um toque segura, o segundo some num fade">
+              <Pill on={s.drone} onClick={() => ctl.action('drone')} title="Drone: um toque segura, o segundo some num fade (L3)">
                 <Sparkles className="size-3.5" aria-hidden /> Drone
               </Pill>
             </div>
@@ -357,14 +357,9 @@ function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; 
         {sheet === 'controle' && (
           <div className="grid gap-3 text-sm text-pearl-dim md:grid-cols-2">
             <div>
-              <p className="eyebrow mb-2">Controle de Xbox</p>
-              <ul className="grid gap-1">
-                <li><strong className="text-pearl">A B X Y LB RB LT RT</strong>: as 8 teclas</li>
-                <li><strong className="text-pearl">Analógico esquerdo</strong>: tipo do acorde (ou oitava / meio tom)</li>
-                <li><strong className="text-pearl">Analógico direito</strong>: pitch bend (←/→) e modulation (↑)</li>
-                <li><strong className="text-pearl">R3</strong>: sustentar · <strong className="text-pearl">Start</strong>: modo · <strong className="text-pearl">View</strong>: timbre</li>
-                <li><strong className="text-pearl">D-pad</strong>: ←/→ tom, ↑/↓ oitava</li>
-              </ul>
+              <p className="eyebrow mb-2">Botões do controle</p>
+              <ButtonMapEditor />
+              <p className="mt-3 text-xs text-pearl-faint">Analógico esquerdo: tipo do acorde (ou oitava / meio tom). Analógico direito: pitch bend (←/→) e modulation (↑).</p>
             </div>
             <div>
               <p className="eyebrow mb-2">Teclado</p>
@@ -378,6 +373,40 @@ function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; 
           </div>
         )}
       </section>
+    </div>
+  )
+}
+
+/** O que cada botão do controle faz (as 8 teclas, ações ou nada), com volta ao padrão. */
+function ButtonMapEditor() {
+  const s = useSynth()
+  const map = s.buttons ?? DEFAULT_BUTTONS
+  const chords = scaleChords(s.key, s.scale)
+  const keyName = (i: number) => (s.mode === 'chords' ? `Tecla ${i + 1} (${chords[i].roman})` : `Tecla ${i + 1} (grau ${degreeLabel(s.scale, i)})`)
+  const options: { value: string; label: string }[] = [
+    ...Array.from({ length: 8 }, (_, i) => ({ value: String(i), label: keyName(i) })),
+    ...(Object.keys(ACTION_LABEL) as (keyof typeof ACTION_LABEL)[]).map((a) => ({ value: a, label: ACTION_LABEL[a] })),
+  ]
+  return (
+    <div className="grid gap-1.5">
+      {PAD_BUTTONS.map((name, code) => (
+        <label key={code} className="grid grid-cols-[84px_minmax(0,1fr)] items-center gap-2">
+          <span className="font-mono text-pearl">{name}</span>
+          <select
+            value={String(map[code] ?? 'none')}
+            onChange={(e) => {
+              const v = e.target.value
+              s.set({ buttons: { ...map, [code]: /^\d$/.test(v) ? Number(v) : (v as ButtonFn) } })
+            }}
+            className="min-h-9 rounded-lg bg-wood-950 border border-wood-700 px-2 text-pearl"
+          >
+            {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </label>
+      ))}
+      <Button variant="ghost" className="mt-2 justify-self-start" onClick={() => s.set({ buttons: DEFAULT_BUTTONS })}>
+        Restaurar padrão
+      </Button>
     </div>
   )
 }

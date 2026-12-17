@@ -6,7 +6,7 @@ import { DIRECTIONS, type Direction } from './theory'
   testadas; o laço de leitura do controle roda em requestAnimationFrame.
 */
 
-export type SynthAction = 'sustain' | 'keyDown' | 'keyUp' | 'octaveDown' | 'octaveUp' | 'mode' | 'timbre'
+export type SynthAction = 'sustain' | 'drone' | 'keyDown' | 'keyUp' | 'octaveDown' | 'octaveUp' | 'mode' | 'timbre'
 
 export interface SynthInputHandlers {
   press: (index: number) => void
@@ -31,10 +31,36 @@ export function stickDirection(x: number, y: number, dead = 0.45): Direction | n
 export const deadzone = (v: number, dead = 0.12) => (Math.abs(v) < dead ? 0 : (v - Math.sign(v) * dead) / (1 - dead))
 
 /** Botões do mapeamento "standard" que tocam as 8 teclas, na ordem: A B X Y LB RB LT RT. */
-export const DEGREE_BUTTONS = [0, 1, 2, 3, 4, 5, 6, 7] as const
-export const BUTTON_LABEL = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT'] as const
-/** Outros botões do padrão: View 8, Start 9, R3 11, D-pad 12↑ 13↓ 14← 15→ */
-export const ACTION_BUTTONS: Record<number, SynthAction> = { 8: 'timbre', 9: 'mode', 11: 'sustain', 12: 'octaveUp', 13: 'octaveDown', 14: 'keyDown', 15: 'keyUp' }
+/** Nome de cada botão do mapeamento "standard" (Xbox; no DualShock: Xis, Bola, Quadrado, Triângulo, L1…). */
+export const PAD_BUTTONS = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Start', 'L3', 'R3', 'D-pad ↑', 'D-pad ↓', 'D-pad ←', 'D-pad →'] as const
+
+/** O que um botão faz: tocar uma das 8 teclas (0..7), uma ação, ou nada. */
+export type ButtonFn = number | SynthAction | 'none'
+export type ButtonMap = Record<number, ButtonFn>
+
+/** Mapa padrão: as 8 teclas nos botões de frente e de ombro, L3 liga o drone, R3 sustenta. */
+export const DEFAULT_BUTTONS: ButtonMap = {
+  0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7,
+  8: 'timbre', 9: 'mode', 10: 'drone', 11: 'sustain', 12: 'octaveUp', 13: 'octaveDown', 14: 'keyDown', 15: 'keyUp',
+}
+
+export const ACTION_LABEL: Record<SynthAction | 'none', string> = {
+  sustain: 'Sustentar',
+  drone: 'Liga/desliga o drone',
+  keyDown: 'Tom −',
+  keyUp: 'Tom +',
+  octaveDown: 'Oitava −',
+  octaveUp: 'Oitava +',
+  mode: 'Trocar de modo',
+  timbre: 'Próximo timbre',
+  none: 'Nada',
+}
+
+/** Botão que toca a tecla `index` no mapa (para mostrar na tecla). */
+export const buttonFor = (map: ButtonMap, index: number) => {
+  const code = Object.keys(map).map(Number).find((c) => map[c] === index)
+  return code === undefined ? '' : PAD_BUTTONS[code]
+}
 
 /** Diferença entre duas leituras de botões: quais foram apertados e quais soltos. */
 export function buttonChanges(prev: boolean[], cur: boolean[]) {
@@ -70,6 +96,8 @@ export interface PadOptions {
   onPads: (pads: PadDevice[]) => void
   /** controle escolhido ("auto" = qualquer um) */
   selected: () => string
+  /** o que cada botão faz */
+  buttons: () => ButtonMap
   /** modo "detectar": o próximo botão apertado em qualquer controle escolhe esse controle */
   detecting: () => boolean
   onDetected: (key: string) => void
@@ -156,11 +184,16 @@ export function attachSynthInput(h: SynthInputHandlers, opts: PadOptions) {
     if (opts.detecting() && down.length) return opts.onDetected(key)
     const sel = opts.selected()
     if (sel !== 'auto' && sel !== key) return
+    const map = opts.buttons()
     for (const i of down) {
-      if (i <= 7) h.press(i)
-      else if (ACTION_BUTTONS[i]) h.action(ACTION_BUTTONS[i])
+      const fn = map[i] ?? 'none'
+      if (typeof fn === 'number') h.press(fn)
+      else if (fn !== 'none') h.action(fn)
     }
-    for (const i of up) if (i <= 7) h.release(i)
+    for (const i of up) {
+      const fn = map[i]
+      if (typeof fn === 'number') h.release(fn)
+    }
     const dir = stickDirection(p.axes[0] ?? 0, p.axes[1] ?? 0)
     if (dir !== p.prevDir) {
       p.prevDir = dir

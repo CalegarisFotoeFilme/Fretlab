@@ -26,3 +26,12 @@ describe('Synth Lab: entradas', () => {
     expect(deadzone(-1)).toBeCloseTo(-1)
   })
 })
+
+describe('Synth Lab: mapa de botões', () => {
+  it('padrão: 8 teclas nos botões de frente e ombro, L3 = drone, R3 = sustentar', async () => {
+    const { DEFAULT_BUTTONS, buttonFor } = await import('./input')
+    expect([0, 1, 2, 3, 4, 5, 6, 7].map((i) => buttonFor(DEFAULT_BUTTONS, i))).toEqual(['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT'])
+    expect(DEFAULT_BUTTONS[10]).toBe('drone')
+    expect(DEFAULT_BUTTONS[11]).toBe('sustain')
+  })
+})

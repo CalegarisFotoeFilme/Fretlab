@@ -4,7 +4,7 @@ import { liveQuery } from 'dexie'
 import { db } from '../progress/db'
 import { parseBank } from './dexed'
 import { OSC_PATCHES, SynthEngine, sfPatches, type Patch } from './engine'
-import type { PadDevice, PadOptions, SynthAction } from './input'
+import { DEFAULT_BUTTONS, type PadDevice, type PadOptions, type SynthAction } from './input'
 import { MODES, useSynth } from './store'
 import { modifiedQuality, scaleChords, scaleNote, voiceChord, type Direction, type SynthChord } from './theory'
 
@@ -175,7 +175,12 @@ export class SynthController {
 
   action = (a: SynthAction) => {
     const s = useSynth.getState()
-    if (a === 'sustain') {
+    if (a === 'drone') {
+      // desligar o drone com som preso: some num fade
+      const drone = !s.drone
+      s.set({ drone })
+      if (!drone && this.view.active !== null && !this.view.pressed.length) this.silence(s.droneFade)
+    } else if (a === 'sustain') {
       const hold = !this.view.hold
       this.update({ hold })
       if (!hold && !this.view.pressed.length) this.silence()
@@ -194,6 +199,7 @@ export class SynthController {
   padOptions: PadOptions = {
     onPads: (pads) => this.update({ pads }),
     selected: () => useSynth.getState().gamepad,
+    buttons: () => useSynth.getState().buttons ?? DEFAULT_BUTTONS,
     detecting: () => this.view.detecting,
     onDetected: (key) => {
       useSynth.getState().set({ gamepad: key })
