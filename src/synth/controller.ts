@@ -104,9 +104,9 @@ export class SynthController {
     }
   }
 
-  private silence() {
-    if (useSynth.getState().mode === 'chords') this.engine.setChord([])
-    else this.engine.allOff()
+  /** Para o som; `fade` (s) faz sumir devagar em vez de soltar pela soltura do timbre. */
+  private silence(fade?: number) {
+    this.engine.allOff(fade)
     this.update({ active: null, sounding: [], chord: null })
   }
 
@@ -115,13 +115,17 @@ export class SynthController {
   press = (index: number) => {
     void audioCtx() // garante o áudio ligado (o navegador exige uma interação)
     this.update({ pressed: [...this.view.pressed.filter((p) => p !== index), index] })
+    const s = useSynth.getState()
+    // drone: tocar de novo a tecla que está soando faz o som sumir num fade suave
+    if (s.drone && this.view.active === index) return this.silence(s.droneFade)
     this.play(index)
   }
 
   release = (index: number) => {
     const pressed = this.view.pressed.filter((p) => p !== index)
     this.update({ pressed })
-    if (this.view.active !== index || this.view.hold) return
+    // drone: soltar a tecla não para o som
+    if (this.view.active !== index || this.view.hold || useSynth.getState().drone) return
     // outra tecla ainda apertada: volta para ela
     const back = pressed.at(-1)
     if (back !== undefined) this.play(back)

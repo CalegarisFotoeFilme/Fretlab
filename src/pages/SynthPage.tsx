@@ -117,6 +117,10 @@ export function SynthPage() {
               <input type="checkbox" checked={s.bassNote} onChange={(e) => s.set({ bassNote: e.target.checked })} /> Baixo na fundamental (uma oitava abaixo)
             </label>
           )}
+          <label className="flex items-center gap-2 text-sm text-pearl-dim">
+            <input type="checkbox" checked={s.drone} onChange={(e) => s.set({ drone: e.target.checked })} /> Modo drone: um toque segura, o segundo toque na mesma tecla some num fade
+          </label>
+          {s.drone && <Slider label="Fade do drone" value={s.droneFade} min={0.3} max={10} log fmt={ms_} onChange={(v) => s.set({ droneFade: v })} reset={2.5} />}
           <Button variant={view.hold ? 'primary' : 'secondary'} onClick={() => ctl.action('sustain')}>
             <Lock className="size-4" aria-hidden /> {sustainLabel} <Kbd>Shift</Kbd>
           </Button>
@@ -204,7 +208,11 @@ export function SynthPage() {
           <Slider label="Soltura" value={ms.sound.release} min={0.01} max={4} log fmt={ms_} onChange={(v) => setSound({ release: v })} />
           <Slider label="Cutoff (filtro)" value={ms.sound.cutoff} min={80} max={16000} log fmt={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)} kHz` : `${Math.round(v)} Hz`)} onChange={(v) => setSound({ cutoff: v })} />
           <Slider label="Ressonância" value={ms.sound.resonance} min={0.1} max={18} step={0.1} fmt={(v) => v.toFixed(1)} onChange={(v) => setSound({ resonance: v })} />
-          {!isChords && <Slider label="Glide" value={ms.sound.glide} min={0} max={0.6} step={0.005} fmt={(v) => (v ? ms_(v) : 'desligado')} onChange={(v) => setSound({ glide: v })} reset={0} />}
+          <label className="flex items-center gap-2 text-sm text-pearl-dim">
+            <input type="checkbox" checked={!!ms.sound.portamento} onChange={(e) => setSound({ portamento: e.target.checked, glide: e.target.checked && !ms.sound.glide ? 0.12 : ms.sound.glide })} />
+            Portamento {isChords ? '(cada voz do acorde desliza até o próximo)' : '(a nota desliza até a próxima)'}
+          </label>
+          {ms.sound.portamento && <Slider label="Tempo do portamento" value={ms.sound.glide || 0.001} min={0.005} max={1.5} log fmt={ms_} onChange={(v) => setSound({ glide: v })} reset={0.12} />}
           <Slider label="Velocidade do vibrato" value={ms.sound.vibratoRate} min={1} max={12} step={0.1} fmt={(v) => `${v.toFixed(1)} Hz`} onChange={(v) => setSound({ vibratoRate: v })} />
           <Button variant="ghost" onClick={() => s.set({ sounds: { ...s.sounds, [s.mode]: MODE_DEFAULTS[s.mode] } })}>
             <RotateCcw className="size-4" aria-hidden /> Som padrão deste modo

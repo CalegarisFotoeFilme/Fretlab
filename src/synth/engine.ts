@@ -41,15 +41,17 @@ export interface SoundParams {
   cutoff: number
   /** ressonância (Q) */
   resonance: number
-  /** segundos de glide (portamento) nos modos mono */
+  /** segundos de glide */
   glide: number
+  /** portamento: as notas deslizam até a próxima (também nos acordes, voz a voz) */
+  portamento: boolean
   /** 0..1 */
   volume: number
   /** Hz do vibrato (a profundidade vem da modulation) */
   vibratoRate: number
 }
 
-export const DEFAULT_SOUND: SoundParams = { attack: 0.01, decay: 0.3, sustain: 0.7, release: 0.35, cutoff: 6000, resonance: 1, glide: 0.08, volume: 0.7, vibratoRate: 5.5 }
+export const DEFAULT_SOUND: SoundParams = { attack: 0.01, decay: 0.3, sustain: 0.7, release: 0.35, cutoff: 6000, resonance: 1, glide: 0.08, portamento: false, volume: 0.7, vibratoRate: 5.5 }
 
 /** Cents de pitch bend por unidade da roda (±2 semitons) e vibrato máximo (cents). */
 const BEND_CENTS = 200
@@ -215,9 +217,10 @@ export class SynthEngine {
     return { midi, amp, filter, sources, detunes, glideTo }
   }
 
-  private releaseVoice(v: Voice) {
+  /** `release` (s) troca a soltura do timbre, ex.: o fade longo do modo drone */
+  private releaseVoice(v: Voice, release = this.sound.release) {
     const t = this.ctx.currentTime
-    const r = Math.max(0.01, this.sound.release)
+    const r = Math.max(0.01, release)
     const g = v.amp.gain
     // segura o valor atual (no meio do ataque ou da queda) e solta a partir dele
     // (cancelAndHoldAtTime não existe em todo motor de navegador)
@@ -239,7 +242,7 @@ export class SynthEngine {
     if (this.monophonic) {
       this.stack = [...this.stack.filter((m) => m !== midi), midi]
       // legato com glide: a voz que já soa desliza para a nota nova, sem reatacar
-      if (this.mono && this.sound.glide > 0 && this.mono.glideTo(midi, this.ctx.currentTime)) {
+      if (this.mono && this.sound.portamento && this.sound.glide > 0 && this.mono.glideTo(midi, this.ctx.currentTime)) {
         this.mono.midi = midi
         return
       }
@@ -272,17 +275,38 @@ export class SynthEngine {
     this.poly.delete(midi)
   }
 
-  /** Troca o conjunto de notas soando (acordes): solta as que saíram, ataca as novas. */
+  /**
+   * Troca o conjunto de notas soando (acordes): solta as que saíram, ataca as novas. Com
+   * portamento, as vozes que já soam deslizam para as notas novas (da mais grave à mais aguda).
+   */
   setChord(notes: number[]) {
     const keep = new Set(notes)
-    for (const m of [...this.poly.keys()]) if (!keep.has(m)) this.noteOff(m)
-    for (const m of notes) if (!this.poly.has(m)) this.noteOn(m)
+    const leaving = [...this.poly.keys()].filter((m) => !keep.has(m)).sort((a, b) => a - b)
+    const arriving = notes.filter((m) => !this.poly.has(m)).sort((a, b) => a - b)
+    if (this.sound.portamento && this.sound.glide > 0) {
+      const t = this.ctx.currentTime
+      while (leaving.length && arriving.length) {
+        const from = leaving.shift()!
+        const to = arriving.shift()!
+        const v = this.poly.get(from)!
+        v.glideTo(to, t)
+        v.midi = to
+        this.poly.delete(from)
+        this.poly.set(to, v)
+      }
+    }
+    for (const m of leaving) this.noteOff(m)
+    for (const m of arriving) this.noteOn(m)
   }
 
-  allOff() {
-    for (const m of [...this.poly.keys()]) this.noteOff(m)
+  /** Solta tudo; `release` (s) para um fade mais longo que a soltura do timbre (modo drone). */
+  allOff(release?: number) {
+    for (const [m, v] of [...this.poly]) {
+      this.releaseVoice(v, release)
+      this.poly.delete(m)
+    }
     this.stack = []
-    if (this.mono) this.releaseVoice(this.mono)
+    if (this.mono) this.releaseVoice(this.mono, release)
     this.mono = null
   }
 
