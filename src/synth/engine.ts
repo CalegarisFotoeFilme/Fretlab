@@ -77,6 +77,8 @@ export class SynthEngine {
   readonly ctx = audioCtx()
   /** saída do instrumento (volume); a cadeia de efeitos e a gravação ligam aqui */
   readonly out = this.ctx.createGain()
+  /** medidor do visor (nível e espectro da saída) */
+  readonly analyser = this.ctx.createAnalyser()
   private lfo = this.ctx.createOscillator()
   private lfoDepth = this.ctx.createGain()
   private sf: SoundFont | null = null
@@ -101,6 +103,9 @@ export class SynthEngine {
   constructor() {
     this.out.gain.value = this.sound.volume
     this.out.connect(this.ctx.destination)
+    this.analyser.fftSize = 256
+    this.analyser.smoothingTimeConstant = 0.75
+    this.out.connect(this.analyser)
     this.lfo.frequency.value = this.sound.vibratoRate
     this.lfoDepth.gain.value = 0
     this.lfo.connect(this.lfoDepth)
