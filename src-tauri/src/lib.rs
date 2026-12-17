@@ -3,6 +3,8 @@
 // - o Songsterr numa janela do próprio app, encaixada ao lado (o site bloqueia iframe);
 // - os arquivos baixados nessa janela (Guitar Pro / MIDI) vão direto para a biblioteca do FretLab.
 
+mod gamepad;
+
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -237,8 +239,11 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(Downloads::default())
         .manage(Pending::default())
-        .invoke_handler(tauri::generate_handler![open_songsterr, read_download, save_backup, read_saved_song, songsterr_go, songsterr_eval])
+        .manage(gamepad::Pads::default())
+        .invoke_handler(tauri::generate_handler![open_songsterr, read_download, save_backup, read_saved_song, songsterr_go, songsterr_eval, gamepad::gamepads])
         .setup(|app| {
+            // controles de videogame (Synth Lab): lidos pelo app, porque o WebKit não os repassa
+            gamepad::spawn(app.handle().clone());
             // log em arquivo também no app final (~/Library/Logs/br.fretlab.desktop/), para depurar downloads
             app.handle().plugin(
                 tauri_plugin_log::Builder::default()

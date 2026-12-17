@@ -28,7 +28,7 @@ export function SynthPage() {
   const [ctl] = useState(() => new SynthController())
   useEffect(() => {
     ctl.start()
-    const off = attachSynthInput(ctl, ctl.setGamepad)
+    const off = attachSynthInput(ctl, ctl.padOptions)
     return () => {
       off()
       ctl.stop()
@@ -183,10 +183,21 @@ export function SynthPage() {
           </div>
         </div>
         <div className="panel grid gap-2 p-4 text-sm text-pearl-dim">
-          <p className="flex items-center gap-2">
-            <Gamepad2 className={`size-5 shrink-0 ${view.gamepad ? 'text-led-green' : 'text-pearl-faint'}`} aria-hidden />
-            {view.gamepad ? <span className="truncate text-pearl">{view.gamepad}</span> : 'Conecte um controle e aperte um botão dele.'}
-          </p>
+          <label className="grid gap-1">
+            <span className="flex items-center gap-2">
+              <Gamepad2 className={`size-5 shrink-0 ${view.pads.length ? 'text-led-green' : 'text-pearl-faint'}`} aria-hidden />
+              Controle
+            </span>
+            <select value={s.gamepad} onChange={(e) => s.set({ gamepad: e.target.value })} className="min-h-10 rounded-xl bg-wood-950 border border-wood-700 px-2 text-pearl">
+              <option value="auto">Automático (qualquer controle)</option>
+              {view.pads.map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}
+              {s.gamepad !== 'auto' && !view.pads.some((p) => p.key === s.gamepad) && <option value={s.gamepad}>(desconectado)</option>}
+            </select>
+          </label>
+          <Button variant={view.detecting ? 'primary' : 'secondary'} onClick={() => ctl.detect(!view.detecting)}>
+            {view.detecting ? 'Aperte um botão no controle…' : 'Detectar pelo botão'}
+          </Button>
+          {!view.pads.length && <p className="text-xs text-pearl-faint">Nenhum controle encontrado. Conecte por USB ou Bluetooth e aperte um botão dele.</p>}
           <Meter label="Pitch bend" value={(view.bend + 1) / 2} center />
           <Meter label="Modulation" value={view.mod} />
           <button className="mt-1 text-left text-enclosure underline" onClick={() => setSheet('controle')}>Teclas e botões do controle</button>

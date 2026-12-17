@@ -4,7 +4,7 @@ import { liveQuery } from 'dexie'
 import { db } from '../progress/db'
 import { parseBank } from './dexed'
 import { OSC_PATCHES, SynthEngine, sfPatches, type Patch } from './engine'
-import type { SynthAction } from './input'
+import type { PadDevice, PadOptions, SynthAction } from './input'
 import { MODES, useSynth } from './store'
 import { modifiedQuality, scaleChords, scaleNote, voiceChord, type Direction, type SynthChord } from './theory'
 
@@ -25,7 +25,10 @@ export interface SynthView {
   chord: { root: number; quality: SynthChord } | null
   bend: number
   mod: number
-  gamepad: string | null
+  /** controles conectados (lidos pelo app ou pelo navegador) */
+  pads: PadDevice[]
+  /** esperando um botão para escolher o controle */
+  detecting: boolean
   patches: Patch[]
   /** erro de um motor de som */
   error: string | null
@@ -47,7 +50,7 @@ export class SynthController {
   private sfList: Patch[] = []
   private dxList: Patch[] = []
   private disposeTimer = 0
-  view: SynthView = { pressed: [], active: null, dir: null, hold: false, sounding: [], chord: null, bend: 0, mod: 0, gamepad: null, patches: OSC_PATCHES, error: null }
+  view: SynthView = { pressed: [], active: null, dir: null, hold: false, sounding: [], chord: null, bend: 0, mod: 0, pads: [], detecting: false, patches: OSC_PATCHES, error: null }
 
   constructor() {
     this.engine.onError = (error) => this.update({ error })
@@ -187,7 +190,18 @@ export class SynthController {
     }
   }
 
-  setGamepad = (name: string | null) => this.update({ gamepad: name })
+  /** Opções das entradas de controle: lista, escolhido e detecção por botão. */
+  padOptions: PadOptions = {
+    onPads: (pads) => this.update({ pads }),
+    selected: () => useSynth.getState().gamepad,
+    detecting: () => this.view.detecting,
+    onDetected: (key) => {
+      useSynth.getState().set({ gamepad: key })
+      this.update({ detecting: false })
+    },
+  }
+  /** Liga a detecção: o próximo botão apertado em qualquer controle escolhe esse controle. */
+  detect = (on = true) => this.update({ detecting: on })
 
   /** Liga o controlador (ao entrar na página). Pode ser chamado de novo depois de `stop`. */
   start() {

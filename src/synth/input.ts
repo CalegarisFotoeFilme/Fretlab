@@ -59,11 +59,37 @@ export function arrowsDirection(held: Set<string>): Direction | null {
   return x || y ? stickDirection(x, y, 0.1) : null
 }
 
+/** Um controle conectado: `key` identifica a origem ("app:<id>" lido pelo app, "web:<índice>" pelo navegador). */
+export interface PadDevice {
+  key: string
+  name: string
+}
+
+export interface PadOptions {
+  /** lista de controles mudou */
+  onPads: (pads: PadDevice[]) => void
+  /** controle escolhido ("auto" = qualquer um) */
+  selected: () => string
+  /** modo "detectar": o próximo botão apertado em qualquer controle escolhe esse controle */
+  detecting: () => boolean
+  onDetected: (key: string) => void
+}
+
+/** Estado de um controle (no formato "standard": botões 0..16, eixos 0..3). */
+interface PadState {
+  name: string
+  buttons: number[]
+  axes: number[]
+  prev: boolean[]
+  prevDir: Direction | null
+  prevWheels: string
+}
+
 /**
- * Liga controle e teclado ao instrumento. Devolve a função que desliga e um "estado" para a tela
- * saber se há controle conectado.
+ * Liga controle e teclado ao instrumento. Controles vêm de duas fontes: o próprio app (Mac e
+ * Windows, onde o motor web não repassa controles) e a Gamepad API do navegador.
  */
-export function attachSynthInput(h: SynthInputHandlers, onGamepad: (name: string | null) => void) {
+export function attachSynthInput(h: SynthInputHandlers, opts: PadOptions) {
   // ---------- teclado ----------
   const arrows = new Set<string>()
   const keysDown = new Set<string>()
@@ -101,41 +127,94 @@ export function attachSynthInput(h: SynthInputHandlers, onGamepad: (name: string
   window.addEventListener('keyup', onUp)
   window.addEventListener('blur', onBlur)
 
-  // ---------- controle ----------
-  let prev: boolean[] = []
-  let prevDir: Direction | null = null
-  let prevWheels = '0,0'
-  let prevName: string | null = null
+  // ---------- controles ----------
+  const pads = new Map<string, PadState>()
+  let listKey = ''
+  const publish = () => {
+    const list = [...pads].map(([key, p]) => ({ key, name: p.name }))
+    const k = list.map((p) => p.key + p.name).join('|')
+    if (k !== listKey) {
+      listKey = k
+      opts.onPads(list)
+    }
+  }
+  const pad = (key: string, name: string) => {
+    let p = pads.get(key)
+    if (!p) {
+      p = { name, buttons: [], axes: [0, 0, 0, 0], prev: [], prevDir: null, prevWheels: '0,0' }
+      pads.set(key, p)
+      publish()
+    }
+    return p
+  }
+  /** Aplica o estado atual de um controle: botões apertados/soltos, analógicos. */
+  const evaluate = (key: string, p: PadState) => {
+    // gatilhos (LT/RT) são analógicos: valem como apertados a partir da metade
+    const cur = Array.from({ length: Math.max(17, p.buttons.length) }, (_, i) => (p.buttons[i] ?? 0) > 0.5)
+    const { down, up } = buttonChanges(p.prev, cur)
+    p.prev = cur
+    if (opts.detecting() && down.length) return opts.onDetected(key)
+    const sel = opts.selected()
+    if (sel !== 'auto' && sel !== key) return
+    for (const i of down) {
+      if (i <= 7) h.press(i)
+      else if (ACTION_BUTTONS[i]) h.action(ACTION_BUTTONS[i])
+    }
+    for (const i of up) if (i <= 7) h.release(i)
+    const dir = stickDirection(p.axes[0] ?? 0, p.axes[1] ?? 0)
+    if (dir !== p.prevDir) {
+      p.prevDir = dir
+      h.stick(dir)
+    }
+    const bend = deadzone(p.axes[2] ?? 0)
+    const mod = Math.max(0, deadzone(-(p.axes[3] ?? 0)))
+    const w = `${bend.toFixed(2)},${mod.toFixed(2)}`
+    if (w !== p.prevWheels) {
+      p.prevWheels = w
+      h.wheels(bend, mod)
+    }
+  }
+
+  // controles lidos pelo app (Tauri)
+  let stopNative: (() => void) | null = null
+  let alive = true
+  if ('__TAURI_INTERNALS__' in window) {
+    void (async () => {
+      const { listen } = await import('@tauri-apps/api/event')
+      const { invoke } = await import('@tauri-apps/api/core')
+      const sync = (list: { id: number; name: string }[]) => {
+        for (const k of [...pads.keys()]) if (k.startsWith('app:') && !list.some((l) => `app:${l.id}` === k)) pads.delete(k)
+        for (const l of list) pad(`app:${l.id}`, l.name)
+        publish()
+      }
+      const un1 = await listen<{ id: number; name: string }[]>('gamepads', (e) => sync(e.payload))
+      const un2 = await listen<{ id: number; kind: 'button' | 'axis'; code: number; value: number }>('gamepad', (e) => {
+        const { id, kind, code, value } = e.payload
+        const key = `app:${id}`
+        const p = pads.get(key) ?? pad(key, `Controle ${id + 1}`)
+        if (kind === 'button') p.buttons[code] = value
+        else p.axes[code] = value
+        evaluate(key, p)
+      })
+      stopNative = () => {
+        un1()
+        un2()
+      }
+      if (!alive) stopNative()
+      sync(await invoke<{ id: number; name: string }[]>('gamepads').catch(() => []))
+    })()
+  }
+
+  // controles pela Gamepad API do navegador
   let raf = 0
   const loop = () => {
-    const pad = [...(navigator.getGamepads?.() ?? [])].find((g) => g && g.connected) ?? null
-    const name = pad ? pad.id : null
-    if (name !== prevName) {
-      prevName = name
-      onGamepad(name)
-    }
-    if (pad) {
-      // gatilhos (LT/RT) são analógicos: valem como apertados a partir da metade
-      const cur = pad.buttons.map((b, i) => (i === 6 || i === 7 ? b.value > 0.5 : b.pressed))
-      const { down, up } = buttonChanges(prev, cur)
-      for (const i of down) {
-        if (i <= 7) h.press(i)
-        else if (ACTION_BUTTONS[i]) h.action(ACTION_BUTTONS[i])
-      }
-      for (const i of up) if (i <= 7) h.release(i)
-      prev = cur
-      const dir = stickDirection(pad.axes[0] ?? 0, pad.axes[1] ?? 0)
-      if (dir !== prevDir) {
-        prevDir = dir
-        h.stick(dir)
-      }
-      const bend = deadzone(pad.axes[2] ?? 0)
-      const mod = Math.max(0, deadzone(-(pad.axes[3] ?? 0)))
-      const w = `${bend.toFixed(2)},${mod.toFixed(2)}`
-      if (w !== prevWheels) {
-        prevWheels = w
-        h.wheels(bend, mod)
-      }
+    for (const g of navigator.getGamepads?.() ?? []) {
+      if (!g || !g.connected) continue
+      const key = `web:${g.index}`
+      const p = pad(key, g.id)
+      p.buttons = g.buttons.map((b) => b.value || (b.pressed ? 1 : 0))
+      p.axes = [...g.axes]
+      evaluate(key, p)
     }
     raf = requestAnimationFrame(loop)
   }
@@ -146,5 +225,7 @@ export function attachSynthInput(h: SynthInputHandlers, onGamepad: (name: string
     window.removeEventListener('keyup', onUp)
     window.removeEventListener('blur', onBlur)
     cancelAnimationFrame(raf)
+    alive = false
+    stopNative?.()
   }
 }

@@ -21,6 +21,7 @@
     "allow-read-saved-song",
     "allow-songsterr-go",
     "allow-songsterr-eval",
+    "allow-gamepads",
     "log:default",
     "updater:default",
     "process:allow-restart"

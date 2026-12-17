@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-gamepads"
+description = "Enables the gamepads command without any pre-configured scope."
+commands.allow = ["gamepads"]
+
+[[permission]]
+identifier = "deny-gamepads"
+description = "Denies the gamepads command without any pre-configured scope."
+commands.deny = ["gamepads"]

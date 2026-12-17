@@ -39,6 +39,8 @@ interface SynthState {
   drone: boolean
   /** segundos do fade do drone */
   droneFade: number
+  /** controle escolhido ("auto" = qualquer um que estiver conectado) */
+  gamepad: string
   set: (p: Partial<Omit<SynthState, 'set'>>) => void
 }
 
@@ -55,6 +57,7 @@ export const useSynth = create<SynthState>()(
       joystick: DEFAULT_JOYSTICK,
       drone: false,
       droneFade: 2.5,
+      gamepad: 'auto',
       set: (p) => set(p),
     }),
     { name: 'fretlab-synth' },
