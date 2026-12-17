@@ -70,3 +70,7 @@ docs/           metodologia
 ```
 
 Veja também [`docs/METODOLOGIA.md`](docs/METODOLOGIA.md), [`THIRD_PARTY.md`](THIRD_PARTY.md) e, para continuar o desenvolvimento, [`HANDOFF.md`](HANDOFF.md).
+
+## Licença
+
+GNU GPL versão 3 (`LICENSE`). Componentes de terceiros e suas licenças em [`THIRD_PARTY.md`](THIRD_PARTY.md).

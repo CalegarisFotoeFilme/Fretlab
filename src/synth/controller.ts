@@ -3,7 +3,7 @@ import { mod12 } from '../theory/notes'
 import { liveQuery } from 'dexie'
 import { db } from '../progress/db'
 import { parseBank } from './dexed'
-import { OSC_PATCHES, SynthEngine, sfPatches, type Patch } from './engine'
+import { FM1_PATCHES, OSC_PATCHES, SynthEngine, sfPatches, type Patch } from './engine'
 import { DEFAULT_BUTTONS, PAD_BUTTONS, learnButton, type ButtonFn, type PadDevice, type PadOptions, type SynthAction } from './input'
 import { parseFxTarget } from './fx'
 import { MidiLink, type MidiPort } from './midi'
@@ -107,7 +107,7 @@ export class SynthController {
   private refreshPatches() {
     // a voz inicial do DX7 está sempre disponível (para usar o Dexed antes de carregar cartuchos)
     const init: Patch = { kind: 'dx7', voice: new Uint8Array(0), id: 'dx7:init', name: 'Voz inicial', bank: 'Dexed' }
-    this.update({ patches: [...OSC_PATCHES, ...this.sfList, init, ...this.dxList] })
+    this.update({ patches: [...OSC_PATCHES, ...this.sfList, ...FM1_PATCHES, init, ...this.dxList] })
     this.applyConfig()
   }
 

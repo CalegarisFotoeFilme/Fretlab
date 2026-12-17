@@ -2,6 +2,7 @@ import { Bookmark, Circle, Gamepad2, Lock, Repeat, Settings2, SlidersHorizontal,
 import { useLiveQuery } from 'dexie-react-hooks'
 import { isDesktop, saveBytesDesktop } from '../library/desktop'
 import { db } from '../progress/db'
+import { FM1_NAMES } from '../synth/fm1'
 import { midiSupported } from '../synth/midi'
 import { ModTargetSelect, Pedalboard } from '../synth/ui/pedals'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -376,6 +377,11 @@ function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; 
               <select value={ms.patchId} onChange={(e) => s.set({ sounds: { ...s.sounds, [s.mode]: { ...ms, patchId: e.target.value } } })} className="min-h-11 rounded-xl bg-wood-950 border border-wood-700 px-3 text-pearl">
                 <optgroup label="Sintetizador">{view.patches.filter((p) => p.kind === 'osc').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>
                 <optgroup label="SoundFont">{view.patches.filter((p) => p.kind === 'sf').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>
+                {(['obervave', 'fmini'] as const).map((eng) => (
+                  <optgroup key={eng} label={`${FM1_NAMES[eng]} (firmware do FM-1)`}>
+                    {view.patches.filter((p) => p.kind === 'fm1' && p.engine === eng).map((p) => <option key={p.id} value={p.id}>{p.kind === 'fm1' ? `${String(p.program + 1).padStart(2, '0')} ${p.name}` : p.name}</option>)}
+                  </optgroup>
+                ))}
                 {[...new Set(view.patches.flatMap((p) => (p.kind === 'dx7' ? [p.bank] : [])))].map((bank) => (
                   <optgroup key={bank} label={`Dexed (DX7) · ${bank}`}>
                     {view.patches.filter((p) => p.kind === 'dx7' && p.bank === bank).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
