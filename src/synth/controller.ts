@@ -1,0 +1,177 @@
+import { audioCtx } from '../audio/engine'
+import { mod12 } from '../theory/notes'
+import { OSC_PATCHES, SynthEngine, sfPatches, type Patch } from './engine'
+import type { SynthAction } from './input'
+import { MODES, useSynth } from './store'
+import { modifiedQuality, scaleChords, scaleNote, voiceChord, type Direction, type SynthChord } from './theory'
+
+/*
+  O "cérebro" do Synth Lab: recebe os eventos das entradas (controle, teclado, mouse), decide o
+  que tocar conforme o modo e manda para o motor. A tela só observa o estado (`view`).
+*/
+
+export interface SynthView {
+  /** teclas apertadas agora */
+  pressed: number[]
+  /** tecla cujo acorde/nota está soando */
+  active: number | null
+  dir: Direction | null
+  hold: boolean
+  sounding: number[]
+  /** acorde soando (modo acordes) */
+  chord: { root: number; quality: SynthChord } | null
+  bend: number
+  mod: number
+  gamepad: string | null
+  patches: Patch[]
+}
+
+/** Deslocamento da nota nos modos lead/bass pela direção do analógico: ↑/↓ oitava, ←/→ meio tom. */
+export function leadOffset(dir: Direction | null) {
+  if (!dir) return 0
+  const oct = dir.startsWith('up') ? 12 : dir.startsWith('down') ? -12 : 0
+  const semi = dir.endsWith('right') ? 1 : dir.endsWith('left') ? -1 : 0
+  return oct + semi
+}
+
+export class SynthController {
+  readonly engine = new SynthEngine()
+  private listeners = new Set<() => void>()
+  private unsub: (() => void) | null = null
+  private disposeTimer = 0
+  view: SynthView = { pressed: [], active: null, dir: null, hold: false, sounding: [], chord: null, bend: 0, mod: 0, gamepad: null, patches: OSC_PATCHES }
+
+  constructor() {
+    this.applyConfig()
+    void this.engine.loadSoundFont().then((sf) => {
+      this.update({ patches: [...OSC_PATCHES, ...sfPatches(sf)] })
+      this.applyConfig()
+    })
+  }
+
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn)
+    return () => this.listeners.delete(fn)
+  }
+  getView = () => this.view
+  private update(p: Partial<SynthView>) {
+    this.view = { ...this.view, ...p }
+    this.listeners.forEach((l) => l())
+  }
+
+  /** Timbre e som do modo atual; mono nos modos lead/bass. */
+  private applyConfig() {
+    const s = useSynth.getState()
+    const ms = s.sounds[s.mode]
+    const patch = this.view.patches.find((p) => p.id === ms.patchId) ?? OSC_PATCHES[0]
+    const mono = s.mode !== 'chords'
+    if (patch.id !== this.engine.patch.id || mono !== this.engine.monophonic) {
+      this.engine.allOff()
+      this.engine.patch = patch
+      this.engine.monophonic = mono
+      this.update({ active: null, sounding: [], chord: null })
+    }
+    this.engine.setSound(ms.sound)
+  }
+
+  // ---------- o que tocar ----------
+
+  private center() {
+    const s = useSynth.getState()
+    return (s.mode === 'bass' ? 36 : 60) + 12 * s.octave
+  }
+
+  private play(index: number) {
+    const s = useSynth.getState()
+    if (s.mode === 'chords') {
+      const base = scaleChords(s.key, s.scale)[index]
+      const quality = modifiedQuality(s.keyChords[index] ?? base.quality, this.view.dir, s.joystick)
+      // condução de vozes: perto do acorde anterior (ou do centro da oitava)
+      const prev = this.view.sounding.filter((_, i) => !s.bassNote || i > 0)
+      const center = prev.length ? (prev[0] + prev[prev.length - 1]) / 2 : this.center() + 4
+      // a 8ª tecla é a tônica uma oitava acima
+      const c = this.center()
+      const target = Math.min(c + 10, Math.max(c - 2, center)) + (index === 7 ? 12 : 0)
+      const notes = voiceChord(base.root, quality, target, s.bassNote)
+      this.engine.setChord(notes)
+      this.update({ active: index, sounding: notes, chord: { root: base.root, quality } })
+    } else {
+      const midi = scaleNote(s.key, s.scale, index, this.center()) + leadOffset(this.view.dir)
+      this.engine.noteOn(midi)
+      // no mono, a nota anterior desliza para esta (glide) e é substituída
+      for (const m of this.view.sounding) if (m !== midi) this.engine.noteOff(m)
+      this.update({ active: index, sounding: [midi], chord: null })
+    }
+  }
+
+  private silence() {
+    if (useSynth.getState().mode === 'chords') this.engine.setChord([])
+    else this.engine.allOff()
+    this.update({ active: null, sounding: [], chord: null })
+  }
+
+  // ---------- eventos das entradas ----------
+
+  press = (index: number) => {
+    void audioCtx() // garante o áudio ligado (o navegador exige uma interação)
+    this.update({ pressed: [...this.view.pressed.filter((p) => p !== index), index] })
+    this.play(index)
+  }
+
+  release = (index: number) => {
+    const pressed = this.view.pressed.filter((p) => p !== index)
+    this.update({ pressed })
+    if (this.view.active !== index || this.view.hold) return
+    // outra tecla ainda apertada: volta para ela
+    const back = pressed.at(-1)
+    if (back !== undefined) this.play(back)
+    else this.silence()
+  }
+
+  stick = (dir: Direction | null) => {
+    this.update({ dir })
+    // com uma tecla soando, o novo tipo de acorde (ou a nova oitava) vale na hora
+    if (this.view.active !== null) this.play(this.view.active)
+  }
+
+  wheels = (bend: number, mod: number) => {
+    this.engine.setBend(bend)
+    this.engine.setModulation(mod)
+    this.update({ bend, mod })
+  }
+
+  action = (a: SynthAction) => {
+    const s = useSynth.getState()
+    if (a === 'sustain') {
+      const hold = !this.view.hold
+      this.update({ hold })
+      if (!hold && !this.view.pressed.length) this.silence()
+    } else if (a === 'keyDown' || a === 'keyUp') s.set({ key: mod12(s.key + (a === 'keyUp' ? 1 : -1)) })
+    else if (a === 'octaveDown' || a === 'octaveUp') s.set({ octave: Math.max(-2, Math.min(2, s.octave + (a === 'octaveUp' ? 1 : -1))) })
+    else if (a === 'mode') s.set({ mode: MODES[(MODES.findIndex((m) => m.value === s.mode) + 1) % MODES.length].value })
+    else if (a === 'timbre') {
+      const list = this.view.patches
+      const ms = s.sounds[s.mode]
+      const next = list[(list.findIndex((p) => p.id === ms.patchId) + 1) % list.length]
+      s.set({ sounds: { ...s.sounds, [s.mode]: { ...ms, patchId: next.id } } })
+    }
+  }
+
+  setGamepad = (name: string | null) => this.update({ gamepad: name })
+
+  /** Liga o controlador (ao entrar na página). Pode ser chamado de novo depois de `stop`. */
+  start() {
+    clearTimeout(this.disposeTimer)
+    this.unsub ??= useSynth.subscribe(() => this.applyConfig())
+    this.applyConfig()
+  }
+
+  /** Solta tudo; se a página não voltar logo, desliga o motor de vez. */
+  stop() {
+    this.unsub?.()
+    this.unsub = null
+    this.engine.allOff()
+    this.update({ pressed: [], active: null, sounding: [], chord: null, hold: false })
+    this.disposeTimer = window.setTimeout(() => this.engine.dispose(), 3000)
+  }
+}

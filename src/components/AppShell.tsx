@@ -1,4 +1,4 @@
-import { Dumbbell, Gauge, Guitar, ListMusic, Route, SlidersHorizontal } from 'lucide-react'
+import { Dumbbell, Gauge, Guitar, ListMusic, Piano, Route, SlidersHorizontal } from 'lucide-react'
 import { useEffect } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { isDesktop, onSongsterrDownload, readDownload } from '../library/desktop'
@@ -53,6 +53,7 @@ const NAV = [
   { to: '/braco', label: 'Braço', icon: Guitar },
   { to: '/afinador', label: 'Afinador', icon: Gauge },
   { to: '/musicas', label: 'Músicas', icon: ListMusic },
+  { to: '/synth', label: 'Synth Lab', icon: Piano },
   { to: '/ajustes', label: 'Ajustes', icon: SlidersHorizontal },
 ]
 

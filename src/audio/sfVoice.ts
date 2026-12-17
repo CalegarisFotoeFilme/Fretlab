@@ -34,7 +34,7 @@ export function resetVoices() {
   buffers.clear()
 }
 
-function sampleBuffer(sf: SoundFont, index: number) {
+export function sampleBuffer(sf: SoundFont, index: number) {
   const cached = buffers.get(index)
   if (cached) return cached
   const s = sf.samples[index]

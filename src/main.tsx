@@ -11,6 +11,7 @@ import { TunerPage } from './pages/TunerPage'
 import { LibraryPage } from './pages/LibraryPage'
 import { SongPage } from './pages/SongPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { SynthPage } from './pages/SynthPage'
 import { isDesktop } from './library/desktop'
 
 // Modo offline (service worker) só no navegador. No app para Mac os arquivos já são locais, e o
@@ -37,6 +38,7 @@ const router = createRouter([
       { path: '/afinador', element: <TunerPage /> },
       { path: '/musicas', element: <LibraryPage /> },
       { path: '/musicas/:id', element: <SongPage /> },
+      { path: '/synth', element: <SynthPage /> },
       { path: '/ajustes', element: <SettingsPage /> },
     ],
   },

@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest'
+import { arrowsDirection, buttonChanges, deadzone, stickDirection } from './input'
+
+describe('Synth Lab: entradas', () => {
+  it('analógico em 8 direções, com zona morta', () => {
+    expect(stickDirection(0, 0)).toBeNull()
+    expect(stickDirection(0.2, -0.2)).toBeNull()
+    expect(stickDirection(0, -1)).toBe('up')
+    expect(stickDirection(1, 0)).toBe('right')
+    expect(stickDirection(0, 1)).toBe('down')
+    expect(stickDirection(-1, 0)).toBe('left')
+    expect(stickDirection(0.7, -0.7)).toBe('upright')
+    expect(stickDirection(-0.7, 0.7)).toBe('downleft')
+  })
+  it('setas combinadas viram diagonais', () => {
+    expect(arrowsDirection(new Set(['ArrowUp', 'ArrowRight']))).toBe('upright')
+    expect(arrowsDirection(new Set(['ArrowDown']))).toBe('down')
+    expect(arrowsDirection(new Set())).toBeNull()
+  })
+  it('botões apertados e soltos entre duas leituras', () => {
+    expect(buttonChanges([false, true, false], [true, false, false])).toEqual({ down: [0], up: [1] })
+  })
+  it('rodas voltam a zero perto do centro', () => {
+    expect(deadzone(0.05)).toBe(0)
+    expect(deadzone(1)).toBeCloseTo(1)
+    expect(deadzone(-1)).toBeCloseTo(-1)
+  })
+})
