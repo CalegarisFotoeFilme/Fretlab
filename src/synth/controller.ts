@@ -1,5 +1,8 @@
 import { audioCtx } from '../audio/engine'
 import { mod12 } from '../theory/notes'
+import { liveQuery } from 'dexie'
+import { db } from '../progress/db'
+import { parseBank } from './dexed'
 import { OSC_PATCHES, SynthEngine, sfPatches, type Patch } from './engine'
 import type { SynthAction } from './input'
 import { MODES, useSynth } from './store'
@@ -24,6 +27,8 @@ export interface SynthView {
   mod: number
   gamepad: string | null
   patches: Patch[]
+  /** erro de um motor de som */
+  error: string | null
 }
 
 /** Deslocamento da nota nos modos lead/bass pela direção do analógico: ↑/↓ oitava, ←/→ meio tom. */
@@ -38,14 +43,29 @@ export class SynthController {
   readonly engine = new SynthEngine()
   private listeners = new Set<() => void>()
   private unsub: (() => void) | null = null
+  private dxSub: { unsubscribe: () => void } | null = null
+  private sfList: Patch[] = []
+  private dxList: Patch[] = []
   private disposeTimer = 0
-  view: SynthView = { pressed: [], active: null, dir: null, hold: false, sounding: [], chord: null, bend: 0, mod: 0, gamepad: null, patches: OSC_PATCHES }
+  view: SynthView = { pressed: [], active: null, dir: null, hold: false, sounding: [], chord: null, bend: 0, mod: 0, gamepad: null, patches: OSC_PATCHES, error: null }
 
   constructor() {
+    this.engine.onError = (error) => this.update({ error })
     this.applyConfig()
     void this.engine.loadSoundFont().then((sf) => {
-      this.update({ patches: [...OSC_PATCHES, ...sfPatches(sf)] })
-      this.applyConfig()
+      this.sfList = sfPatches(sf)
+      this.refreshPatches()
+    })
+    // cartuchos DX7 (Dexed): a lista acompanha o banco de dados
+    this.dxSub = liveQuery(() => db.dx7Banks.orderBy('name').toArray()).subscribe((banks) => {
+      this.dxList = banks.flatMap((b) => {
+        try {
+          return parseBank(b.data).map(({ name, voice }, i) => ({ kind: 'dx7' as const, voice, id: `dx7:${b.id}:${i}`, name, bank: b.name }))
+        } catch {
+          return []
+        }
+      })
+      this.refreshPatches()
     })
   }
 
@@ -59,6 +79,13 @@ export class SynthController {
     this.listeners.forEach((l) => l())
   }
 
+  private refreshPatches() {
+    // a voz inicial do DX7 está sempre disponível (para usar o Dexed antes de carregar cartuchos)
+    const init: Patch = { kind: 'dx7', voice: new Uint8Array(0), id: 'dx7:init', name: 'Voz inicial', bank: 'Dexed' }
+    this.update({ patches: [...OSC_PATCHES, ...this.sfList, init, ...this.dxList] })
+    this.applyConfig()
+  }
+
   /** Timbre e som do modo atual; mono nos modos lead/bass. */
   private applyConfig() {
     const s = useSynth.getState()
@@ -66,8 +93,7 @@ export class SynthController {
     const patch = this.view.patches.find((p) => p.id === ms.patchId) ?? OSC_PATCHES[0]
     const mono = s.mode !== 'chords'
     if (patch.id !== this.engine.patch.id || mono !== this.engine.monophonic) {
-      this.engine.allOff()
-      this.engine.patch = patch
+      this.engine.setPatch(patch)
       this.engine.monophonic = mono
       this.update({ active: null, sounding: [], chord: null })
     }
@@ -176,6 +202,9 @@ export class SynthController {
     this.unsub = null
     this.engine.allOff()
     this.update({ pressed: [], active: null, sounding: [], chord: null, hold: false })
-    this.disposeTimer = window.setTimeout(() => this.engine.dispose(), 3000)
+    this.disposeTimer = window.setTimeout(() => {
+      this.dxSub?.unsubscribe()
+      this.engine.dispose()
+    }, 3000)
   }
 }

@@ -1,4 +1,7 @@
-import { Gamepad2, Lock, RotateCcw } from 'lucide-react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { Gamepad2, Lock, RotateCcw, Trash2, Upload } from 'lucide-react'
+import { db } from '../progress/db'
+import { parseBank } from '../synth/dexed'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Fretboard, type Marker } from '../components/Fretboard'
 import { Button, PageHeader, Segmented } from '../components/ui'
@@ -199,8 +202,15 @@ export function SynthPage() {
               <optgroup label="SoundFont">
                 {view.patches.filter((p) => p.kind === 'sf').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </optgroup>
+              {[...new Set(view.patches.flatMap((p) => (p.kind === 'dx7' ? [p.bank] : [])))].map((bank) => (
+                <optgroup key={bank} label={`Dexed (DX7) · ${bank}`}>
+                  {view.patches.filter((p) => p.kind === 'dx7' && p.bank === bank).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </optgroup>
+              ))}
             </select>
           </label>
+          <DexedBanks />
+          {view.error && <p className="text-sm text-led-red">{view.error}</p>}
           <Slider label="Volume" value={ms.sound.volume} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setSound({ volume: v })} reset={DEFAULT_SOUND.volume} />
           <Slider label="Ataque" value={ms.sound.attack} min={0.001} max={2} log fmt={ms_} onChange={(v) => setSound({ attack: v })} />
           <Slider label="Decaimento" value={ms.sound.decay} min={0.01} max={3} log fmt={ms_} onChange={(v) => setSound({ decay: v })} />
@@ -318,6 +328,50 @@ function Customize() {
           <RotateCcw className="size-4" aria-hidden /> Restaurar padrão
         </Button>
       </div>
+    </details>
+  )
+}
+
+/** Cartuchos DX7 (.syx) para o motor Dexed: carregar e remover. */
+function DexedBanks() {
+  const banks = useLiveQuery(() => db.dx7Banks.orderBy('name').toArray())
+  const [msg, setMsg] = useState<string | null>(null)
+  const load = async (files: FileList) => {
+    const ok: string[] = []
+    for (const f of [...files]) {
+      try {
+        const data = new Uint8Array(await f.arrayBuffer())
+        parseBank(data)
+        await db.dx7Banks.add({ name: f.name.replace(/\.syx$/i, ''), data, addedAt: Date.now() })
+        ok.push(f.name)
+      } catch (e) {
+        setMsg(`${f.name}: ${(e as Error).message}`)
+        return
+      }
+    }
+    setMsg(`${ok.length} ${ok.length === 1 ? 'cartucho carregado' : 'cartuchos carregados'}: as vozes aparecem em Timbre.`)
+  }
+  return (
+    <details className="rounded-xl border border-wood-700/60 p-3 text-sm">
+      <summary className="cursor-pointer font-semibold">Dexed (DX7): cartuchos {banks?.length ? `(${banks.length})` : ''}</summary>
+      <p className="mt-2 text-pearl-dim">
+        O motor FM do Dexed (msfa) toca vozes de cartuchos DX7: arquivos <code>.syx</code> de 32 vozes, os mesmos que o Dexed usa. Carregue os seus; cada voz aparece em Timbre.
+      </p>
+      <label className="mt-2 inline-flex items-center gap-2 min-h-10 px-3 rounded-xl bg-wood-800 border border-wood-600/60 font-semibold cursor-pointer hover:bg-wood-700">
+        <Upload className="size-4" aria-hidden /> Carregar cartucho .syx
+        <input type="file" accept=".syx" multiple className="sr-only" onChange={(e) => e.target.files && void load(e.target.files)} />
+      </label>
+      {msg && <p className="mt-2 text-pearl-dim">{msg}</p>}
+      <ul className="mt-2 grid gap-1">
+        {banks?.map((b) => (
+          <li key={b.id} className="flex items-center justify-between gap-2">
+            <span className="truncate">{b.name}</span>
+            <button className="text-pearl-faint hover:text-led-red" onClick={() => void db.dx7Banks.delete(b.id!)} aria-label={`Remover ${b.name}`}>
+              <Trash2 className="size-4" aria-hidden />
+            </button>
+          </li>
+        ))}
+      </ul>
     </details>
   )
 }

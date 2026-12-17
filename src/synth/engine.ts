@@ -2,6 +2,7 @@ import { audioCtx } from '../audio/engine'
 import { playbackRate, zonesFor, type SoundFont } from '../audio/sf2'
 import { loadVoices, sampleBuffer } from '../audio/sfVoice'
 import { midiToFreq } from '../theory/notes'
+import { DexedSource } from './dexed'
 import { GM_NAMES } from './gm'
 
 /*
@@ -13,7 +14,11 @@ import { GM_NAMES } from './gm'
 */
 
 export type Wave = 'sawtooth' | 'square' | 'triangle' | 'sine' | 'supersaw' | 'fm'
-export type Patch = { kind: 'osc'; wave: Wave; id: string; name: string } | { kind: 'sf'; program: number; id: string; name: string }
+export type Patch =
+  | { kind: 'osc'; wave: Wave; id: string; name: string }
+  | { kind: 'sf'; program: number; id: string; name: string }
+  /** voz DX7 (motor Dexed), de um cartucho .syx */
+  | { kind: 'dx7'; voice: Uint8Array; id: string; name: string; bank: string }
 
 export const OSC_PATCHES: Patch[] = [
   { kind: 'osc', wave: 'sawtooth', id: 'osc:sawtooth', name: 'Dente de serra' },
@@ -80,6 +85,16 @@ export class SynthEngine {
   private stack: number[] = []
   private bend = 0
   patch: Patch = OSC_PATCHES[0]
+  // motor Dexed (DX7): criado na primeira voz DX7, passa pelo mesmo filtro e volume
+  private dx: DexedSource | null = null
+  private dxLoading: Promise<DexedSource> | null = null
+  private dxFilter: BiquadFilterNode | null = null
+  private dxNotes = new Set<number>()
+  private dxStack: number[] = []
+  /** fade do drone em andamento no Dexed (notas que vão ser soltas no fim) */
+  private dxFade: { timer: number; notes: number[] } | null = null
+  /** avisa a tela de um erro ao ligar um motor (ex.: Dexed) */
+  onError: (msg: string | null) => void = () => {}
   sound: SoundParams = { ...DEFAULT_SOUND }
   monophonic = false
 
@@ -102,6 +117,8 @@ export class SynthEngine {
     const t = this.ctx.currentTime
     this.out.gain.setTargetAtTime(this.sound.volume, t, 0.02)
     this.lfo.frequency.setTargetAtTime(this.sound.vibratoRate, t, 0.05)
+    this.dxFilter?.frequency.setTargetAtTime(this.sound.cutoff, t, 0.02)
+    this.dxFilter?.Q.setTargetAtTime(this.sound.resonance, t, 0.02)
     for (const v of this.voices()) {
       v.filter.frequency.setTargetAtTime(this.sound.cutoff, t, 0.02)
       v.filter.Q.setTargetAtTime(this.sound.resonance, t, 0.02)
@@ -109,13 +126,57 @@ export class SynthEngine {
   }
 
   /** Pitch bend (-1..1 = ±2 semitons) em todas as vozes. */
+  /** Troca o timbre (motores diferentes: sintetizador, SoundFont ou Dexed). */
+  setPatch(p: Patch) {
+    this.allOff()
+    this.patch = p
+    if (p.kind !== 'dx7') return
+    // voz inicial do DX7 (sem cartucho): um motor novo, que já começa nela
+    if (!p.voice.length && this.dx) {
+      this.dx.dispose()
+      this.dx = null
+      this.dxFilter = null
+      this.dxLoading = null
+      this.dxNotes.clear()
+    }
+    void this.ensureDexed().then((d) => p.voice.length && d.setVoice(p.voice))
+  }
+
+  private isDx() {
+    return this.patch.kind === 'dx7'
+  }
+
+  private ensureDexed() {
+    this.dxLoading ??= DexedSource.create(this.ctx).then(
+      (d) => {
+        const f = this.ctx.createBiquadFilter()
+        f.type = 'lowpass'
+        f.frequency.value = this.sound.cutoff
+        f.Q.value = this.sound.resonance
+        d.output.connect(f).connect(this.out)
+        this.dx = d
+        this.dxFilter = f
+        this.onError(null)
+        return d
+      },
+      (e) => {
+        this.dxLoading = null
+        this.onError(`Não foi possível ligar o Dexed: ${String(e)}`)
+        throw e
+      },
+    )
+    return this.dxLoading
+  }
+
   setBend(x: number) {
+    this.dx?.setBend(x)
     this.bend = x * BEND_CENTS
     for (const v of this.voices()) for (const d of v.detunes) d.setTargetAtTime(this.bend, this.ctx.currentTime, 0.01)
   }
 
   /** Modulation (0..1) = profundidade do vibrato. */
   setModulation(m: number) {
+    this.dx?.setModulation(m)
     this.lfoDepth.gain.setTargetAtTime(m * MAX_VIBRATO_CENTS, this.ctx.currentTime, 0.03)
   }
 
@@ -239,6 +300,7 @@ export class SynthEngine {
   // ---------- notas ----------
 
   noteOn(midi: number) {
+    if (this.isDx()) return this.dxOn(midi)
     if (this.monophonic) {
       this.stack = [...this.stack.filter((m) => m !== midi), midi]
       // legato com glide: a voz que já soa desliza para a nota nova, sem reatacar
@@ -256,6 +318,7 @@ export class SynthEngine {
   }
 
   noteOff(midi: number) {
+    if (this.isDx()) return this.dxOff(midi)
     if (this.monophonic) {
       this.stack = this.stack.filter((m) => m !== midi)
       if (!this.mono || this.mono.midi !== midi) return
@@ -280,6 +343,12 @@ export class SynthEngine {
    * portamento, as vozes que já soam deslizam para as notas novas (da mais grave à mais aguda).
    */
   setChord(notes: number[]) {
+    if (this.isDx()) {
+      const keep = new Set(notes)
+      for (const m of [...this.dxNotes]) if (!keep.has(m)) this.dxOff(m)
+      for (const m of notes) if (!this.dxNotes.has(m)) this.dxOn(m)
+      return
+    }
     const keep = new Set(notes)
     const leaving = [...this.poly.keys()].filter((m) => !keep.has(m)).sort((a, b) => a - b)
     const arriving = notes.filter((m) => !this.poly.has(m)).sort((a, b) => a - b)
@@ -301,6 +370,7 @@ export class SynthEngine {
 
   /** Solta tudo; `release` (s) para um fade mais longo que a soltura do timbre (modo drone). */
   allOff(release?: number) {
+    this.dxAllOff(release)
     for (const [m, v] of [...this.poly]) {
       this.releaseVoice(v, release)
       this.poly.delete(m)
@@ -312,10 +382,71 @@ export class SynthEngine {
 
   /** Notas soando agora (para a tela). */
   sounding(): number[] {
+    if (this.isDx()) return [...this.dxNotes].sort((a, b) => a - b)
     return this.monophonic ? (this.mono ? [this.mono.midi] : []) : [...this.poly.keys()].sort((a, b) => a - b)
   }
 
+  // ---------- Dexed: notas por MIDI ----------
+
+  private dxOn(midi: number) {
+    if (!this.dx) return
+    // tocou durante um fade: termina o fade na hora e volta o volume
+    if (this.dxFade) {
+      clearTimeout(this.dxFade.timer)
+      this.dxFade.notes.forEach((m) => this.dx!.noteOff(m))
+      this.dxFade = null
+      const g = this.dx.output.gain
+      g.cancelScheduledValues(this.ctx.currentTime)
+      g.setValueAtTime(1, this.ctx.currentTime)
+    }
+    if (this.monophonic) {
+      // mono: a nota nova substitui a anterior (o DX7 cuida do próprio portamento, se a voz tiver)
+      this.dxStack = [...this.dxStack.filter((m) => m !== midi), midi]
+      for (const m of this.dxNotes) if (m !== midi) this.dx.noteOff(m)
+      this.dxNotes.clear()
+    }
+    this.dx.noteOn(midi)
+    this.dxNotes.add(midi)
+  }
+
+  private dxOff(midi: number) {
+    if (!this.dx) return
+    this.dxStack = this.dxStack.filter((m) => m !== midi)
+    if (!this.dxNotes.has(midi)) return
+    this.dx.noteOff(midi)
+    this.dxNotes.delete(midi)
+    // mono: volta para a tecla que ainda está apertada
+    const back = this.monophonic ? this.dxStack.at(-1) : undefined
+    if (back !== undefined) {
+      this.dx.noteOn(back)
+      this.dxNotes.add(back)
+    }
+  }
+
+  /** Solta as notas do Dexed; com `release` maior que zero, abaixa o volume devagar antes (fade do drone). */
+  private dxAllOff(release?: number) {
+    const dx = this.dx
+    if (!dx || !this.dxNotes.size) return
+    const notes = [...this.dxNotes]
+    this.dxNotes.clear()
+    this.dxStack = []
+    if (!release) return notes.forEach((m) => dx.noteOff(m))
+    const g = dx.output.gain
+    const t = this.ctx.currentTime
+    g.setValueAtTime(g.value, t)
+    g.linearRampToValueAtTime(0.0001, t + release)
+    this.dxFade = {
+      notes,
+      timer: window.setTimeout(() => {
+        notes.forEach((m) => dx.noteOff(m))
+        g.setValueAtTime(1, this.ctx.currentTime + 0.05)
+        this.dxFade = null
+      }, release * 1000),
+    }
+  }
+
   dispose() {
+    this.dx?.dispose()
     this.allOff()
     setTimeout(() => {
       this.lfo.stop()

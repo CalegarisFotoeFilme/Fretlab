@@ -56,6 +56,14 @@ export interface Playlist {
   createdAt: number
 }
 
+/** Cartucho DX7 (32 vozes) carregado no Synth Lab; guardado como bytes (não Blob, por causa do WebKit). */
+export interface Dx7Bank {
+  id?: number
+  name: string
+  data: Uint8Array
+  addedAt: number
+}
+
 export interface Asset {
   id: 'soundfont'
   name: string
@@ -71,6 +79,7 @@ export const db = new Dexie('fretlab') as Dexie & {
   assets: EntityTable<Asset, 'id'>
   facts: EntityTable<import('./facts').FactProgress, 'key'>
   playlists: EntityTable<Playlist, 'id'>
+  dx7Banks: EntityTable<Dx7Bank, 'id'>
 }
 
 db.version(1).stores({
@@ -86,3 +95,5 @@ db.version(3).stores({ assets: 'id' })
 db.version(4).stores({ facts: 'key, due' })
 // v5: repertórios (listas de músicas para estudar em ordem)
 db.version(5).stores({ playlists: '++id, name' })
+// v6: cartuchos DX7 (.syx) do motor Dexed do Synth Lab
+db.version(6).stores({ dx7Banks: '++id, name' })
