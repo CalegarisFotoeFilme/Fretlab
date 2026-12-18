@@ -348,6 +348,7 @@ function LevelMeter({ engine }: { engine: SynthEngine }) {
 
 /** Painéis de ajuste por cima do aparelho, com abas. */
 function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; setSheet: (s: Sheet) => void; ctl: SynthController }) {
+  const downOutside = useRef(false)
   const s = useSynth()
   const view = useSyncExternalStore(ctl.subscribe, ctl.getView)
   const ms = s.sounds[s.mode]
@@ -364,7 +365,12 @@ function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; 
     { id: 'controle', label: 'Controle e teclado' },
   ]
   return (
-    <div className="fixed inset-0 z-40 grid place-items-center bg-wood-950/70 p-4 backdrop-blur-sm" onClick={() => setSheet(null)}>
+    <div
+      className="fixed inset-0 z-40 grid place-items-center bg-wood-950/70 p-4 backdrop-blur-sm"
+      // fecha só com um clique que começa e termina fora do painel (arrastar um knob para fora não fecha)
+      onPointerDown={(e) => (downOutside.current = e.target === e.currentTarget)}
+      onClick={(e) => e.target === e.currentTarget && downOutside.current && setSheet(null)}
+    >
       <section className="panel max-h-[88vh] w-full max-w-5xl overflow-y-auto p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Ajustes do Synth Lab">
         <div className="mb-4 flex items-center gap-3">
           <Segmented<Exclude<Sheet, null>> label="Ajustes" value={sheet} onChange={setSheet} options={tabs.map((t) => ({ value: t.id, label: t.label }))} />

@@ -28,9 +28,11 @@ function Panel({ src }: { src: Fm1Source }) {
       if (f.lit) setLit(f.lit)
       if (!f.fb || !g || !img) return
       const d = img.data
-      // RGB565 → RGBA
+      // RGB565 → RGBA (o FMini-1 guarda na ordem de bytes do painel: troca os dois bytes)
+      const swap = src.kind === 'fmini'
       for (let i = 0; i < 240 * 240; i++) {
-        const v = f.fb[i]
+        const raw = f.fb[i]
+        const v = swap ? ((raw >> 8) | (raw << 8)) & 0xffff : raw
         d[i * 4] = ((v >> 11) & 31) * 8.226
         d[i * 4 + 1] = ((v >> 5) & 63) * 4.048
         d[i * 4 + 2] = (v & 31) * 8.226
@@ -68,20 +70,39 @@ function Panel({ src }: { src: Fm1Source }) {
 
 function PanelButton({ name, lit, onPress }: { name: string; lit: boolean; onPress: (down: boolean) => void }) {
   const down = useRef(false)
+  const viaPointer = useRef(false)
   const set = (v: boolean) => {
     if (down.current === v) return
     down.current = v
     onPress(v)
   }
+  // soltar em qualquer lugar (o WebKit nem sempre entrega o pointerup ao botão) e ao sair da tela
+  useEffect(() => () => set(false), []) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <button
-      onPointerDown={(e) => {
-        e.currentTarget.setPointerCapture(e.pointerId)
+      onPointerDown={() => {
+        viaPointer.current = true
         set(true)
+        const up = () => {
+          set(false)
+          window.removeEventListener('pointerup', up)
+          window.removeEventListener('pointercancel', up)
+          window.removeEventListener('blur', up)
+        }
+        window.addEventListener('pointerup', up)
+        window.addEventListener('pointercancel', up)
+        window.addEventListener('blur', up)
       }}
-      onPointerUp={() => set(false)}
-      onPointerCancel={() => set(false)}
-      onKeyDown={(e) => (e.key === ' ' || e.key === 'Enter') && !e.repeat && set(true)}
+      // clique sem ponteiro (acessibilidade, alguns motores): aperta e solta
+      onClick={() => {
+        if (viaPointer.current) {
+          viaPointer.current = false
+          return
+        }
+        set(true)
+        setTimeout(() => set(false), 90)
+      }}
+      onKeyDown={(e) => (e.key === ' ' || e.key === 'Enter') && !e.repeat && (e.preventDefault(), set(true))}
       onKeyUp={(e) => (e.key === ' ' || e.key === 'Enter') && set(false)}
       className={`h-11 rounded-lg border text-xs font-bold select-none ${lit ? 'border-enclosure bg-enclosure text-wood-950 shadow-[0_0_10px_var(--color-enclosure)]' : 'border-wood-600 bg-wood-800 text-pearl hover:bg-wood-700'}`}
     >
@@ -108,21 +129,30 @@ function EncKnob({ name, onTurn }: { name: string; onTurn: (n: number) => void }
         aria-valuetext="encoder"
         className="relative size-14 cursor-ns-resize rounded-full bg-wood-950 shadow-[0_4px_8px_-2px_rgb(0_0_0/0.6),inset_0_2px_3px_rgb(255_255_255/0.12)] outline-none focus-visible:ring-2 focus-visible:ring-enclosure"
         onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId)
+          e.preventDefault()
           drag.current = { y: e.clientY, acc: 0 }
-        }}
-        onPointerMove={(e) => {
-          const d = drag.current
-          if (!d) return
-          d.acc += d.y - e.clientY
-          d.y = e.clientY
-          const n = Math.trunc(d.acc / 14)
-          if (n) {
-            d.acc -= n * 14
-            turn(n)
+          // acompanha o arrasto na janela toda (fora do knob também)
+          const move = (ev: PointerEvent) => {
+            const d = drag.current
+            if (!d) return
+            d.acc += d.y - ev.clientY
+            d.y = ev.clientY
+            const n = Math.trunc(d.acc / 14)
+            if (n) {
+              d.acc -= n * 14
+              turn(n)
+            }
           }
+          const up = () => {
+            drag.current = null
+            window.removeEventListener('pointermove', move)
+            window.removeEventListener('pointerup', up)
+            window.removeEventListener('pointercancel', up)
+          }
+          window.addEventListener('pointermove', move)
+          window.addEventListener('pointerup', up)
+          window.addEventListener('pointercancel', up)
         }}
-        onPointerUp={() => (drag.current = null)}
         onWheel={(e) => turn(e.deltaY < 0 ? 1 : -1)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowUp' || e.key === 'ArrowRight') turn(1)
