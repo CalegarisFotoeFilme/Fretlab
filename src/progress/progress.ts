@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type LessonProgress, type Song, type SynthSetup } from './db'
+import { db, type LessonProgress, type Song, type SynthPreset, type SynthSetup } from './db'
 import { useSettings } from './settings'
 import { dayKey, levelFromXp, starsFor, streak, xpFor } from './scoring'
 
@@ -107,10 +107,11 @@ export async function exportProgress() {
   const [lessons, days, drills, facts, setups, banks] = await Promise.all([
     db.lessons.toArray(), db.days.toArray(), db.drills.toArray(), db.facts.toArray(), db.synthSetups.toArray(), db.dx7Banks.toArray(),
   ])
+  const synthPresets = (await db.synthPresets.toArray()).map(({ name, patchId, sound, createdAt }) => ({ name, patchId, sound, createdAt }))
   // Synth Lab: setups e cartuchos DX7 (bytes em base64)
   const synthSetups = setups.map(({ name, data, createdAt }) => ({ name, data, createdAt }))
   const dx7Banks = banks.map(({ name, data, addedAt }) => ({ name, addedAt, data: bytesToBase64(data) }))
-  return JSON.stringify({ app: 'fretlab', kind: 'progress', version: 4, exportedAt: new Date().toISOString(), lessons, days, drills, facts, synthSetups, dx7Banks })
+  return JSON.stringify({ app: 'fretlab', kind: 'progress', version: 4, exportedAt: new Date().toISOString(), lessons, days, drills, facts, synthSetups, dx7Banks, synthPresets })
 }
 
 /** Backup da biblioteca: músicas com arquivo, sincronia do YouTube e volumes. */
@@ -154,6 +155,14 @@ export async function importBackup(json: string) {
       else await db.synthSetups.add(st)
     }
     if (data.synthSetups.length) done.push(`${data.synthSetups.length} ${data.synthSetups.length === 1 ? 'setup' : 'setups'} do Synth Lab`)
+  }
+  if (Array.isArray(data.synthPresets)) {
+    for (const pr of data.synthPresets as Omit<SynthPreset, 'id'>[]) {
+      const same = await db.synthPresets.where('name').equals(pr.name).first()
+      if (same) await db.synthPresets.update(same.id!, { patchId: pr.patchId, sound: pr.sound })
+      else await db.synthPresets.add(pr)
+    }
+    if (data.synthPresets.length) done.push(`${data.synthPresets.length} ${data.synthPresets.length === 1 ? 'preset' : 'presets'} do Synth Lab`)
   }
   if (Array.isArray(data.dx7Banks)) {
     for (const b of data.dx7Banks as { name: string; data: string; addedAt: number }[]) {

@@ -8,7 +8,7 @@ import { DEFAULT_BUTTONS, PAD_BUTTONS, learnButton, type ButtonFn, type PadDevic
 import { parseFxTarget } from './fx'
 import { MidiLink, type MidiPort } from './midi'
 import { Recorder } from './recorder'
-import { MODES, useSynth } from './store'
+import { MODES, selectPatch, useSynth } from './store'
 import { modifiedQuality, scaleChords, scaleNote, voiceChord, type Direction, type SynthChord } from './theory'
 
 /*
@@ -123,6 +123,7 @@ export class SynthController {
       this.update({ active: null, sounding: [], chord: null })
     }
     this.engine.setSound(ms.sound)
+    this.engine.humanize = s.humanize ?? 0.5
     this.engine.fx.apply(s.fx ?? [])
     this.applyMod(this.view.mod)
     // trocar para acordes desliga o bend que estiver aplicado
@@ -279,7 +280,7 @@ export class SynthController {
       const list = this.view.patches
       const ms = s.sounds[s.mode]
       const next = list[(list.findIndex((p) => p.id === ms.patchId) + 1) % list.length]
-      s.set({ sounds: { ...s.sounds, [s.mode]: { ...ms, patchId: next.id } } })
+      selectPatch(next.id)
     }
   }
 

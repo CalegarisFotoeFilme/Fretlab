@@ -160,6 +160,11 @@ export class SynthEngine {
     } else if (p.kind === 'fm1') void this.ensureExt(p.engine).then((d) => (d as Fm1Source).setProgram(p.program))
   }
 
+  /** O firmware do FM-1 tocando agora (para a tela do motor), se houver. */
+  fm1(): Fm1Source | null {
+    return this.ext instanceof Fm1Source ? this.ext : null
+  }
+
   private isExt() {
     return this.patch.kind === 'dx7' || this.patch.kind === 'fm1'
   }
@@ -249,17 +254,33 @@ export class SynthEngine {
 
   // ---------- vozes ----------
 
+  /**
+   * Força de cada toque (0..1): em volta de 0,8 com uma variação aleatória (`humanize` 0..1), para o
+   * som não sair sempre igual, como se cada nota fosse tocada com uma força um pouco diferente.
+   */
+  humanize = 0.5
+  private velocity() {
+    const v = 0.8 + (Math.random() * 2 - 1) * 0.2 * this.humanize
+    return Math.max(0.3, Math.min(1, v))
+  }
+  /** a mesma força em MIDI (1..127) */
+  private midiVelocity() {
+    return Math.max(1, Math.min(127, Math.round(this.velocity() * 127)))
+  }
+
   private makeVoice(midi: number): Voice {
     const c = this.ctx
     const t = c.currentTime
     const s = this.sound
+    const vel = this.velocity()
     const filter = c.createBiquadFilter()
     filter.type = 'lowpass'
-    filter.frequency.value = this.effCutoff()
+    // toque mais fraco = um pouco mais escuro
+    filter.frequency.value = this.effCutoff() * (0.75 + 0.25 * vel)
     filter.Q.value = s.resonance
     const amp = c.createGain()
-    // envelope: ataque até o pico, queda até o sustain
-    const peak = 0.32
+    // envelope: ataque até o pico, queda até o sustain (o pico segue a força do toque)
+    const peak = 0.32 * (vel / 0.8) ** 1.5
     amp.gain.setValueAtTime(0.0001, t)
     amp.gain.linearRampToValueAtTime(peak, t + Math.max(0.002, s.attack))
     amp.gain.setTargetAtTime(peak * s.sustain, t + Math.max(0.002, s.attack), Math.max(0.005, s.decay / 3))
@@ -468,7 +489,7 @@ export class SynthEngine {
       for (const m of this.extNotes) if (m !== midi) this.ext.noteOff(m)
       this.extNotes.clear()
     }
-    this.ext.noteOn(midi)
+    this.ext.noteOn(midi, this.midiVelocity())
     this.extNotes.add(midi)
   }
 
@@ -481,7 +502,7 @@ export class SynthEngine {
     // mono: volta para a tecla que ainda está apertada
     const back = this.monophonic ? this.extStack.at(-1) : undefined
     if (back !== undefined) {
-      this.ext.noteOn(back)
+      this.ext.noteOn(back, this.midiVelocity())
       this.extNotes.add(back)
     }
   }

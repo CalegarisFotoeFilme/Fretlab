@@ -72,6 +72,23 @@ export interface SynthSetup {
   createdAt: number
 }
 
+/** Preset do Synth Lab: um timbre com o som ajustado (envelope, filtro…), com nome. */
+export interface SynthPreset {
+  id?: number
+  name: string
+  patchId: string
+  sound: import('../synth/engine').SoundParams
+  createdAt: number
+}
+
+/** Memória de um firmware do FM-1 (o que o SAVE do próprio aparelho grava). */
+export interface Fm1Flash {
+  kind: 'obervave' | 'fmini'
+  /** OberVave: os 9 blocos juntos; FMini-1: setor (offset) → 4096 bytes */
+  data: ArrayBuffer | Record<string, ArrayBuffer>
+  savedAt: number
+}
+
 export interface Asset {
   id: 'soundfont'
   name: string
@@ -89,6 +106,8 @@ export const db = new Dexie('fretlab') as Dexie & {
   playlists: EntityTable<Playlist, 'id'>
   dx7Banks: EntityTable<Dx7Bank, 'id'>
   synthSetups: EntityTable<SynthSetup, 'id'>
+  synthPresets: EntityTable<SynthPreset, 'id'>
+  fm1Flash: EntityTable<Fm1Flash, 'kind'>
 }
 
 db.version(1).stores({
@@ -108,3 +127,5 @@ db.version(5).stores({ playlists: '++id, name' })
 db.version(6).stores({ dx7Banks: '++id, name' })
 // v7: setups salvos do Synth Lab
 db.version(7).stores({ synthSetups: '++id, name' })
+// v8: presets de timbre do Synth Lab e a memória dos firmwares do FM-1
+db.version(8).stores({ synthPresets: '++id, name', fm1Flash: 'kind' })

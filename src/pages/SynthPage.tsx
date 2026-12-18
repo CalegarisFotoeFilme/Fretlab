@@ -2,9 +2,10 @@ import { Bookmark, Circle, Gamepad2, Lock, Repeat, Settings2, SlidersHorizontal,
 import { useLiveQuery } from 'dexie-react-hooks'
 import { isDesktop, saveBytesDesktop } from '../library/desktop'
 import { db } from '../progress/db'
-import { FM1_NAMES } from '../synth/fm1'
 import { midiSupported } from '../synth/midi'
+import { Fm1Panel } from '../synth/ui/fm1Panel'
 import { ModTargetSelect, Pedalboard } from '../synth/ui/pedals'
+import { TimbreBrowser } from '../synth/ui/timbres'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Fretboard, type Marker } from '../components/Fretboard'
 import { Button, Segmented } from '../components/ui'
@@ -13,7 +14,7 @@ import { useInstrument, useNoteName, useSettings } from '../progress/settings'
 import { SynthController, leadOffset } from '../synth/controller'
 import { DEFAULT_SOUND, type SynthEngine } from '../synth/engine'
 import { ACTION_LABEL, attachSynthInput, buttonsFor, DEFAULT_BUTTONS, type ButtonFn } from '../synth/input'
-import { MODE_DEFAULTS, MODES, applySnapshot, resetSynth, snapshotSynth, useSynth, type SynthMode } from '../synth/store'
+import { MODES, applySnapshot, defaultSoundFor, hasOwnEnvelope, resetSynth, selectPatch, setModeSound, snapshotSynth, useSynth, type SynthMode } from '../synth/store'
 import { CHORD_SCALES, SYNTH_CHORDS, chordLabel, degreeLabel, familyOf, modifiedQuality, scaleChords, scaleNote, type ChordFamily, type Direction } from '../synth/theory'
 import { Customize, DexedBanks, Meter, Slider, ms_ } from '../synth/ui/parts'
 import { pcAt } from '../theory/instrument'
@@ -23,7 +24,7 @@ const KEY_LABEL = ['1', '2', '3', '4', '5', '6', '7', '8']
 /** posição do botão do joystick para cada direção (x, y em -1..1) */
 const DIR_XY: Record<Direction, [number, number]> = { up: [0, -1], upright: [0.7, -0.7], right: [1, 0], downright: [0.7, 0.7], down: [0, 1], downleft: [-0.7, 0.7], left: [-1, 0], upleft: [-0.7, -0.7] }
 
-type Sheet = 'som' | 'efeitos' | 'setups' | 'acordes' | 'dexed' | 'controle' | null
+type Sheet = 'som' | 'motor' | 'efeitos' | 'setups' | 'acordes' | 'dexed' | 'controle' | null
 
 /**
  * Synth Lab: um "aparelho" com visor, joystick e 8 teclas (acordes do campo harmônico, synth lead e
@@ -351,9 +352,11 @@ function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; 
   const view = useSyncExternalStore(ctl.subscribe, ctl.getView)
   const ms = s.sounds[s.mode]
   const isChords = s.mode === 'chords'
-  const setSound = (p: Partial<typeof ms.sound>) => s.set({ sounds: { ...s.sounds, [s.mode]: { ...ms, sound: { ...ms.sound, ...p } } } })
+  const setSound = setModeSound
+  const own = hasOwnEnvelope(ms.patchId)
   const tabs: { id: Exclude<Sheet, null>; label: string }[] = [
     { id: 'som', label: 'Som' },
+    { id: 'motor', label: 'Tela do motor' },
     { id: 'efeitos', label: 'Efeitos' },
     { id: 'setups', label: 'Setups' },
     { id: 'acordes', label: 'Acordes e analógico' },
@@ -362,7 +365,7 @@ function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; 
   ]
   return (
     <div className="fixed inset-0 z-40 grid place-items-center bg-wood-950/70 p-4 backdrop-blur-sm" onClick={() => setSheet(null)}>
-      <section className="panel max-h-[88vh] w-full max-w-3xl overflow-y-auto p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Ajustes do Synth Lab">
+      <section className="panel max-h-[88vh] w-full max-w-5xl overflow-y-auto p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Ajustes do Synth Lab">
         <div className="mb-4 flex items-center gap-3">
           <Segmented<Exclude<Sheet, null>> label="Ajustes" value={sheet} onChange={setSheet} options={tabs.map((t) => ({ value: t.id, label: t.label }))} />
           <Button variant="ghost" className="ml-auto" onClick={() => setSheet(null)}>
@@ -372,24 +375,17 @@ function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; 
 
         {sheet === 'som' && (
           <div className="grid gap-4 md:grid-cols-2">
-            <label className="grid gap-1 text-sm md:col-span-2">
-              <span className="eyebrow">Timbre ({MODES.find((m) => m.value === s.mode)?.label}) <span className="normal-case tracking-normal text-pearl-faint">· T ou View troca</span></span>
-              <select value={ms.patchId} onChange={(e) => s.set({ sounds: { ...s.sounds, [s.mode]: { ...ms, patchId: e.target.value } } })} className="min-h-11 rounded-xl bg-wood-950 border border-wood-700 px-3 text-pearl">
-                <optgroup label="Sintetizador">{view.patches.filter((p) => p.kind === 'osc').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>
-                <optgroup label="SoundFont">{view.patches.filter((p) => p.kind === 'sf').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>
-                {(['obervave', 'fmini'] as const).map((eng) => (
-                  <optgroup key={eng} label={`${FM1_NAMES[eng]} (firmware do FM-1)`}>
-                    {view.patches.filter((p) => p.kind === 'fm1' && p.engine === eng).map((p) => <option key={p.id} value={p.id}>{p.kind === 'fm1' ? `${String(p.program + 1).padStart(2, '0')} ${p.name}` : p.name}</option>)}
-                  </optgroup>
-                ))}
-                {[...new Set(view.patches.flatMap((p) => (p.kind === 'dx7' ? [p.bank] : [])))].map((bank) => (
-                  <optgroup key={bank} label={`Dexed (DX7) · ${bank}`}>
-                    {view.patches.filter((p) => p.kind === 'dx7' && p.bank === bank).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                  </optgroup>
-                ))}
-              </select>
-            </label>
+            <div className="md:col-span-2">
+              <p className="eyebrow mb-2">Timbre ({MODES.find((m) => m.value === s.mode)?.label}) <span className="normal-case tracking-normal text-pearl-faint">· T ou View troca · cada timbre guarda o próprio som</span></p>
+              <TimbreBrowser patches={view.patches} />
+            </div>
             {view.error && <p className="text-sm text-led-red md:col-span-2">{view.error}</p>}
+            {own ? (
+              <div className="grid content-start gap-2 text-sm text-pearl-dim">
+                <p className="eyebrow">Envelope</p>
+                <p>Este timbre usa o envelope do próprio motor ({ms.patchId.startsWith('dx7:') ? 'Dexed' : 'firmware do FM-1'}). {ms.patchId.startsWith('fm1:') && 'Para mudar ataque, soltura e o resto, use a aba "Tela do motor".'}</p>
+              </div>
+            ) : (
             <div className="grid gap-3">
               <p className="eyebrow">Envelope</p>
               <Slider label="Ataque" value={ms.sound.attack} min={0.001} max={2} log fmt={ms_} onChange={(v) => setSound({ attack: v })} />
@@ -397,6 +393,7 @@ function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; 
               <Slider label="Sustentação" value={ms.sound.sustain} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setSound({ sustain: v })} />
               <Slider label="Soltura" value={ms.sound.release} min={0.01} max={4} log fmt={ms_} onChange={(v) => setSound({ release: v })} />
             </div>
+            )}
             <div className="grid gap-3 content-start">
               <p className="eyebrow">Filtro e movimento</p>
               <Slider label="Cutoff" value={ms.sound.cutoff} min={80} max={16000} log fmt={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)} kHz` : `${Math.round(v)} Hz`)} onChange={(v) => setSound({ cutoff: v })} reset={DEFAULT_SOUND.cutoff} />
@@ -419,12 +416,14 @@ function SettingsSheet({ sheet, setSheet, ctl }: { sheet: Exclude<Sheet, null>; 
                 </label>
               )}
             </div>
-            <Button variant="ghost" className="justify-self-start" onClick={() => s.set({ sounds: { ...s.sounds, [s.mode]: MODE_DEFAULTS[s.mode] } })}>
-              Som padrão deste modo
+            <Slider label="Variação da força" value={s.humanize ?? 0.5} min={0} max={1} step={0.01} fmt={(v) => (v < 0.02 ? 'sempre igual' : `${Math.round(v * 100)}%`)} onChange={(v) => s.set({ humanize: v })} reset={0.5} />
+            <Button variant="ghost" className="justify-self-start" onClick={() => selectPatch(ms.patchId, s.mode, defaultSoundFor(ms.patchId, s.mode))}>
+              Som padrão deste timbre
             </Button>
             <p className="text-xs text-pearl-faint md:col-span-2">Ataque e soltura no mínimo deixam o som seco, para frases rápidas. Duplo clique num controle volta ao padrão.</p>
           </div>
         )}
+        {sheet === 'motor' && <Fm1Panel engine={ctl.engine} />}
         {sheet === 'efeitos' && <Pedalboard />}
         {sheet === 'setups' && <Setups />}
         {sheet === 'acordes' && <Customize />}
